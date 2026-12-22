@@ -251,7 +251,7 @@ struct PermissionArtwork: View {
                 placeholderRow(barWidth: 76)
                 Divider().padding(.leading, 46)
                 HStack(spacing: 10) {
-                    AssetIcon("GraticuleIcon", size: 24)
+                    AssetIcon("GraticuleIconSmall", size: 24)
                     Text("Graticule")
                         .font(.system(size: 13, weight: .medium))
                     Spacer()
@@ -387,7 +387,7 @@ struct MenuBarArtwork: View {
                 Image("MenuBarIcon")
                     .renderingMode(.template)
                     .resizable()
-                    .frame(width: 18, height: 18)
+                    .frame(width: 21, height: 21)
                     .frame(width: 30, height: 20)
                     .background(Color.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 5))
                 ForEach([16, 16, 14], id: \.self) { width in

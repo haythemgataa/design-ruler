@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="21" height="21" viewBox="0 0 21 21">
+  <!-- The app icon's glass from above: ring, ruled bar, hairline. 21pt wide so the 1pt hairline sits
+       on whole pixels at 1x -->
+  <circle cx="10.5" cy="10.5" r="7.75" fill="none" stroke="#000" stroke-width="1.5"/>
+  <path d="M10 3h1v15h-1zM5 11h11v1H5zM6 9h1v2H6zM8 9h1v2H8zM12 9h1v2h-1zM14 9h1v2h-1z"/>
+</svg>

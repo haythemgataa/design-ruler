@@ -28,7 +28,7 @@ struct GeneralSettingsView: View {
         SettingsPane {
             // --- App ---
             Section {
-                PaneHeader(icon: "GraticuleIcon", description: "Version \(AppBuild.version) (\(AppBuild.build))") {
+                PaneHeader(icon: "GraticuleIconSmall", description: "Version \(AppBuild.version) (\(AppBuild.build))") {
                     HStack(spacing: 8) {
                         Text("Graticule")
                         if AppBuild.isBeta {
