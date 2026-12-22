@@ -1,18 +1,16 @@
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/banner-dark.png">
-    <img src="docs/banner.png" width="100%" alt="Design Ruler">
+    <img src="docs/banner.png" width="100%" alt="Graticule">
   </picture>
 
-  # Design Ruler
+  # Graticule
 
   **Pixel-perfect measurement and alignment for macOS.**
 
-  Design Ruler gives you two fullscreen overlay tools for inspecting UI: one for measuring pixel distances with automatic edge detection, and one for placing alignment guides anywhere on screen. Zoom to 4x to work pixel by pixel. Works across all monitors.
+  Graticule gives you two fullscreen overlay tools for inspecting UI: one for measuring pixel distances with automatic edge detection, and one for placing alignment guides anywhere on screen. Zoom to 4x to work pixel by pixel. Works across all monitors.
 
-  Available as a **standalone menu bar app** or a **Raycast extension**.
-
-  <a href="https://github.com/haythemgataa/design-ruler/releases"><img src="https://img.shields.io/github/v/release/haythemgataa/design-ruler?include_prereleases&label=download" alt="Download"></a>
+  <a href="https://github.com/haythemgataa/graticule/releases"><img src="https://img.shields.io/github/v/release/haythemgataa/graticule?include_prereleases&label=download" alt="Download"></a>
   <img src="https://img.shields.io/badge/macOS-14%2B-lightgrey" alt="macOS 14+">
 </div>
 
@@ -20,37 +18,22 @@
 
 ## Download & Install
 
-### Standalone App
+**[Download the latest DMG](https://github.com/haythemgataa/graticule/releases)** from GitHub Releases. Requires macOS 14 Sonoma or later.
 
-**[Download the latest DMG](https://github.com/haythemgataa/design-ruler/releases)** from GitHub Releases. Requires macOS 14 Sonoma or later.
-
-1. Open the DMG and drag **Design Ruler** to Applications.
+1. Open the DMG and drag **Graticule** to Applications.
 2. Open it. The beta isn't signed with a Developer ID yet, so macOS blocks it the first time: go to **System Settings → Privacy & Security** and click **Open Anyway**, or run:
    ```bash
-   xattr -dr com.apple.quarantine "/Applications/Design Ruler.app"
+   xattr -dr com.apple.quarantine "/Applications/Graticule.app"
    ```
-3. A short welcome walks you through **Screen Recording** and keyboard shortcuts. Each new beta build needs Screen Recording again: if an older build was installed, remove Design Ruler from **System Settings → Privacy & Security → Screen Recording** with **−**, then add it again with **+**.
+3. A short welcome walks you through **Screen Recording** and keyboard shortcuts. Each new beta build needs Screen Recording again: if an older build was installed, remove Graticule from **System Settings → Privacy & Security → Screen Recording** with **−**, then add it again with **+**.
 
-Design Ruler lives in the menu bar, with no Dock icon or Cmd+Tab entry. Change keyboard shortcuts in **Settings**. The beta can't update itself yet: **Check GitHub for Updates** in the menu bar opens the releases page.
-
-### Raycast Extension
-
-Not in the [Raycast Store](https://www.raycast.com/store) yet. With Raycast and Node 22.22.2 or later installed, build it from source:
-
-```bash
-git clone https://github.com/haythemgataa/design-ruler.git
-cd design-ruler/raycast
-npm install
-npm run dev   # builds the Swift package and loads Measure / Alignment Guides into Raycast
-```
-
-Raycast needs the Screen Recording permission: turn it on in **System Settings → Privacy & Security → Screen Recording**.
+Graticule lives in the menu bar, with no Dock icon or Cmd+Tab entry. Change keyboard shortcuts in **Settings**. The beta can't update itself yet: **Check GitHub for Updates** in the menu bar opens the releases page.
 
 ---
 
 ## Commands
 
-### <picture><source media="(prefers-color-scheme: dark)" srcset="raycast/assets/measure-icon@dark.png"><img src="raycast/assets/measure-icon.png" width="20" valign="middle" alt=""></picture> Measure
+### Measure
 
 Freeze your screen and measure pixel distances between any two edges — instantly.
 
@@ -69,7 +52,7 @@ Freeze your screen and measure pixel distances between any two edges — instant
 - **Count 1px borders** — Smart (default) counts them or not, whichever fits the 4px grid; or Always / Never. A green tick marks an edge where a border was counted
 - **Zoom-aware** — edge detection, crosshair, and selections stay accurate at 2x and 4x; arrow-key skipping peek-pans to reveal edges outside the zoomed viewport
 
-### <picture><source media="(prefers-color-scheme: dark)" srcset="raycast/assets/alignment-guides-icon@dark.png"><img src="raycast/assets/alignment-guides-icon.png" width="20" valign="middle" alt=""></picture> Alignment Guides
+### Alignment Guides
 
 Place horizontal and vertical guide lines anywhere on screen to check element alignment.
 
@@ -114,10 +97,10 @@ Press **Z** in either command to magnify the frozen screenshot. Available in bot
 
 ---
 
-## Standalone App Features
+## App Features
 
 ### Menu Bar
-Click the Design Ruler icon in the menu bar to launch either command, open Settings, or check for updates. Assigned keyboard shortcuts show next to each command.
+Click the Graticule icon in the menu bar to launch either command, open Settings, or check for updates. Assigned keyboard shortcuts show next to each command.
 
 ### Global Keyboard Shortcuts
 Assign custom hotkeys to Measure and Alignment Guides in Settings. Hotkeys work from any application. Press the same hotkey while an overlay is active to dismiss it, or press the other command's hotkey to switch.
@@ -135,10 +118,9 @@ Signed releases update themselves with [Sparkle](https://sparkle-project.org), a
 
 ## Preferences
 
-### Standalone App (Settings Window)
 | Setting | Tab | Options | Description |
 |---|---|---|---|
-| Launch at Login | General | On / Off | Start Design Ruler when you log in |
+| Launch at Login | General | On / Off | Start Graticule when you log in |
 | Show Hint Bar | General | On (default) / Off | Show the keyboard shortcut hint bar (both commands) |
 | Check for Updates Automatically | General | On / Off | Sparkle automatic update checks |
 | Measure Shortcut | Measure | Key combo | Global hotkey for Measure |
@@ -146,18 +128,11 @@ Signed releases update themselves with [Sparkle](https://sparkle-project.org), a
 | Alignment Guides Shortcut | Alignment | Key combo | Global hotkey for Alignment Guides |
 | Remember Color and Direction | Alignment | On / Off (default) | Start each session with the guide color and direction you used last |
 
-### Raycast Extension
-| Preference | Command | Options | Description |
-|---|---|---|---|
-| Show Hint Bar | Both | On (default) / Off | Show the keyboard shortcut hint bar |
-| Count 1px Borders | Measure | Smart / Always / Never | Whether 1px borders count in measurements |
-| Remember Color and Direction | Alignment Guides | On / Off (default) | Start each session with the guide color and direction you used last |
-
 ---
 
 ## Keyboard Reference
 
-### <picture><source media="(prefers-color-scheme: dark)" srcset="raycast/assets/measure-icon@dark.png"><img src="raycast/assets/measure-icon.png" width="16" valign="middle" alt=""></picture> Measure
+### Measure
 
 | Key | Action |
 |---|---|
@@ -168,7 +143,7 @@ Signed releases update themselves with [Sparkle](https://sparkle-project.org), a
 | Z | Cycle zoom (1x → 2x → 4x → 1x) |
 | ESC | Exit |
 
-### <picture><source media="(prefers-color-scheme: dark)" srcset="raycast/assets/alignment-guides-icon@dark.png"><img src="raycast/assets/alignment-guides-icon.png" width="16" valign="middle" alt=""></picture> Alignment Guides
+### Alignment Guides
 
 | Key | Action |
 |---|---|
@@ -183,27 +158,27 @@ Signed releases update themselves with [Sparkle](https://sparkle-project.org), a
 
 ## Building from Source
 
-**Requirements:** macOS 14+ to run; Xcode 26+ (macOS 26 SDK) to build, [xcodegen](https://github.com/yonaskolb/XcodeGen)
+**Requirements:** macOS 14+ to run; Xcode 26+ (macOS 26 SDK) to build
 
-### Standalone App
 ```bash
-cd App
-xcodegen generate
-xcodebuild -project "Design Ruler.xcodeproj" -scheme "Design Ruler" -configuration Debug \
+xcodebuild -project Graticule.xcodeproj -scheme Graticule -configuration Debug \
   -derivedDataPath DerivedData build
-open "DerivedData/Build/Products/Debug/Design Ruler.app"
+open DerivedData/Build/Products/Debug/Graticule.app
 ```
 
-Debug builds are ad-hoc signed, so macOS may ask for Screen Recording permission again after a rebuild. If the overlay comes up black, run `tccutil reset ScreenCapture cv.haythem.designruler` and relaunch.
+Debug builds are ad-hoc signed, so macOS may ask for Screen Recording permission again after a rebuild. If the overlay comes up black, run `tccutil reset ScreenCapture cv.haythem.graticule` and relaunch.
 
-### Raycast Extension
+The app lives in `App/`, and everything the overlays do (capture, edge detection, rendering) in the `GraticuleCore` Swift package in `Core/`, which also builds on its own with `swift build --package-path Core`.
+
+`Graticule.xcodeproj` is generated from `project.yml` with [XcodeGen](https://github.com/yonaskolb/XcodeGen) and committed. After adding, moving or removing files in `App/`, or editing `project.yml`, regenerate it with the version CI checks against:
+
 ```bash
-cd raycast
-npm install
-npm run dev   # builds the Swift package and loads Measure / Alignment Guides into Raycast
+scripts/install-xcodegen.sh .build/xcodegen
 ```
 
-Both targets share the same Swift overlay code via the `DesignRulerCore` SPM library in `raycast/swift/DesignRuler`. It lives in the extension's folder because the Raycast Store builds it from there.
+```bash
+.build/xcodegen/xcodegen/bin/xcodegen generate
+```
 
 ### Test Builds
-Every push to `main` and every pull request builds an unsigned test DMG. Download it from the workflow run's **Artifacts** section under [Actions → CI](https://github.com/haythemgataa/design-ruler/actions/workflows/ci.yml). macOS blocks unsigned apps on first open: use **System Settings → Privacy & Security → Open Anyway**, or run `xattr -dr com.apple.quarantine "/Applications/Design Ruler.app"`. Screen Recording permission has to be granted again for each new test build: if an older build was installed, remove Design Ruler from **System Settings → Privacy & Security → Screen Recording** with **−**, then add it again with **+**.
+Every push to `main` and every pull request builds an unsigned test DMG. Download it from the workflow run's **Artifacts** section under [Actions → CI](https://github.com/haythemgataa/graticule/actions/workflows/ci.yml). macOS blocks unsigned apps on first open: use **System Settings → Privacy & Security → Open Anyway**, or run `xattr -dr com.apple.quarantine "/Applications/Graticule.app"`. Screen Recording permission has to be granted again for each new test build: if an older build was installed, remove Graticule from **System Settings → Privacy & Security → Screen Recording** with **−**, then add it again with **+**.
