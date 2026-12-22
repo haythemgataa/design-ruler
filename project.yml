@@ -1,0 +1,60 @@
+name: Graticule
+options:
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+
+packages:
+  GraticuleCore:
+    path: Core
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: "2.6.0"
+  KeyboardShortcuts:
+    url: https://github.com/sindresorhus/KeyboardShortcuts
+    from: "3.1.0"
+
+targets:
+  Graticule:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - App
+    dependencies:
+      - package: GraticuleCore
+      - package: Sparkle
+      - package: KeyboardShortcuts
+    info:
+      path: App/Resources/Info.plist
+      properties:
+        CFBundleName: Graticule
+        CFBundleDisplayName: Graticule
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSUIElement: true
+        NSHighResolutionCapable: true
+        NSPrincipalClass: NSApplication
+        NSApplicationSupportsSecureRestorableState: true
+        SUFeedURL: "https://github.com/haythemgataa/graticule/releases/latest/download/appcast.xml"
+        SUPublicEDKey: "nQlHBasrae63Ai7buw0NQAWV7wMXI70LCFLFbnULImw="
+        SUEnableAutomaticChecks: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: cv.haythem.graticule
+        PRODUCT_NAME: Graticule
+        SWIFT_VERSION: "5.9"
+        MACOSX_DEPLOYMENT_TARGET: "14.0"
+        ARCHS: "$(ARCHS_STANDARD)"
+        ENABLE_HARDENED_RUNTIME: YES
+        CODE_SIGN_ENTITLEMENTS: App/Resources/Graticule.entitlements
+        CURRENT_PROJECT_VERSION: "1"
+        MARKETING_VERSION: "0.3.0"
+      configs:
+        Debug:
+          CODE_SIGN_IDENTITY: "-"
+          CODE_SIGN_STYLE: Automatic
+        Release:
+          CODE_SIGN_IDENTITY: "Developer ID Application"
+          CODE_SIGN_STYLE: Manual
+          DEVELOPMENT_TEAM: "$(DEVELOPMENT_TEAM)"
