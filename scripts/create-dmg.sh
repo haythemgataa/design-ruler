@@ -8,7 +8,13 @@ APP="$1"
 DMG="$2"
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+MNT="$WORK/mount"
+trap 'hdiutil detach -quiet "$MNT" 2>/dev/null || true; rm -rf "$WORK"' EXIT
+
+cdhash() { codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=//p'; }
+# Recorded before create-dmg runs, so nothing it does to the input app changes what's expected
+EXPECTED_CDHASH=$(cdhash "$APP")
+test -n "$EXPECTED_CDHASH" || { echo "$APP isn't code signed" >&2; exit 1; }
 
 # Stage only the .app (an export dir also holds plists and Packaging.log)
 mkdir -p "$WORK/staging"
@@ -42,4 +48,15 @@ create-dmg \
   "$DMG" \
   "$WORK/staging/" || true
 test -f "$DMG"
+
+# The app in the DMG must be the one that came in, still validly signed: the release notarizes and
+# ships whatever this produced. No --strict: it rejects the Finder info --hide-extension adds
+mkdir "$MNT"
+hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$MNT" "$DMG" >/dev/null
+codesign --verify --deep "$MNT/Design Ruler.app"
+if [ "$(cdhash "$MNT/Design Ruler.app")" != "$EXPECTED_CDHASH" ]; then
+  echo "The app in $DMG isn't the one that was packaged" >&2
+  exit 1
+fi
+hdiutil detach -quiet "$MNT"
 echo "Created $DMG"

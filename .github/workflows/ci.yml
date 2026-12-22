@@ -63,13 +63,25 @@ jobs:
           xcodebuild -version
 
       - name: Install tools
-        run: brew install create-dmg xcodegen
+        run: |
+          # Pinned: another XcodeGen version writes a different project and fails the check below
+          scripts/install-xcodegen.sh "$RUNNER_TEMP/xcodegen"
+          echo "$RUNNER_TEMP/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
+          # The release's pinned create-dmg, so a green run exercises the release DMG path
+          scripts/install-create-dmg.sh "$RUNNER_TEMP/create-dmg"
+          echo "$RUNNER_TEMP/create-dmg" >> "$GITHUB_PATH"
 
       - name: Build Swift package (Raycast extension binary)
         run: swift build --package-path raycast/swift/DesignRuler
 
-      - name: Generate Xcode project
-        run: cd App && xcodegen generate
+      - name: Check the Xcode project matches project.yml
+        run: |
+          # Releases build the committed project as is: they don't run XcodeGen
+          cd App && xcodegen generate
+          git diff --exit-code -- "Design Ruler.xcodeproj" || {
+            echo "::error::App/Design Ruler.xcodeproj is out of date: run xcodegen generate in App/ with the version scripts/install-xcodegen.sh pins, and commit it"
+            exit 1
+          }
 
       - name: Build app (ad-hoc signed)
         run: |

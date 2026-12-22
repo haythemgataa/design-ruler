@@ -3,6 +3,9 @@ name: Build & Release
 # A version tag builds the app and attaches the DMG to a draft release. With the Developer ID
 # secrets set, the app is signed and the DMG notarized; without them the release gets an ad-hoc
 # signed DMG ("-unsigned"), built like ci.yml's test DMG, with install notes.
+# This job holds the Developer ID identity, so it runs no code whose version a package index picks
+# (no brew: it builds the committed Xcode project, and create-dmg comes pinned by commit), each
+# secret reaches only the step that uses it, and the identity is gone before packaging.
 
 on:
   push:
@@ -18,17 +21,9 @@ jobs:
     # macOS 26 SDK (Xcode 26) required — see ci.yml
     runs-on: macos-26
 
-    env:
-      DEVELOPER_ID_CERT_BASE64: ${{ secrets.DEVELOPER_ID_CERT_BASE64 }}
-      DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
-      KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
-      TEAM_ID: ${{ secrets.TEAM_ID }}
-
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           fetch-depth: 0
 
@@ -40,11 +35,17 @@ jobs:
           echo "BUILD_NUMBER=$BUILD_NUMBER" >> $GITHUB_ENV
 
       - name: Choose signed or unsigned build
+        env:
+          # Whether each secret is set, not its value
+          SECRETS_SET: >-
+            ${{ secrets.DEVELOPER_ID_CERT_BASE64 != '' }} ${{ secrets.DEVELOPER_ID_CERT_PASSWORD != '' }}
+            ${{ secrets.KEYCHAIN_PASSWORD != '' }} ${{ secrets.APPLE_ID != '' }}
+            ${{ secrets.NOTARY_PASSWORD != '' }} ${{ secrets.TEAM_ID != '' }}
         run: |
           # All six secrets sign, none builds unsigned, and anything in between is a setup mistake
           SET=0
-          for name in DEVELOPER_ID_CERT_BASE64 DEVELOPER_ID_CERT_PASSWORD KEYCHAIN_PASSWORD APPLE_ID NOTARY_PASSWORD TEAM_ID; do
-            if [ -n "${!name}" ]; then SET=$((SET + 1)); fi
+          for isSet in $SECRETS_SET; do
+            if [ "$isSet" = true ]; then SET=$((SET + 1)); fi
           done
           if [ "$SET" -eq 6 ]; then
             echo "SIGNED=true" >> $GITHUB_ENV
@@ -58,12 +59,19 @@ jobs:
             exit 1
           fi
 
-      - name: Install tools
-        run: brew install create-dmg xcodegen
+      - name: Install create-dmg
+        run: |
+          scripts/install-create-dmg.sh "$RUNNER_TEMP/create-dmg"
+          echo "$RUNNER_TEMP/create-dmg" >> "$GITHUB_PATH"
 
       - name: Import signing certificate
         if: env.SIGNED == 'true'
+        env:
+          DEVELOPER_ID_CERT_BASE64: ${{ secrets.DEVELOPER_ID_CERT_BASE64 }}
+          DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
         run: |
+          trap 'rm -f "$RUNNER_TEMP/certificate.p12"' EXIT
           echo -n "$DEVELOPER_ID_CERT_BASE64" | base64 --decode -o $RUNNER_TEMP/certificate.p12
           KEYCHAIN_PATH=$RUNNER_TEMP/signing.keychain-db
           security create-keychain -p "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
@@ -77,11 +85,10 @@ jobs:
             -k "$KEYCHAIN_PASSWORD" $KEYCHAIN_PATH
           security list-keychain -d user -s $KEYCHAIN_PATH
 
-      - name: Generate Xcode project
-        run: cd App && xcodegen generate
-
       - name: Archive (signed)
         if: env.SIGNED == 'true'
+        env:
+          TEAM_ID: ${{ secrets.TEAM_ID }}
         run: |
           cd App
           xcodebuild archive \
@@ -106,6 +113,11 @@ jobs:
             -exportPath "$RUNNER_TEMP/export" \
             -exportOptionsPlist "ExportOptions.plist"
           echo "APP_PATH=$RUNNER_TEMP/export/Design Ruler.app" >> $GITHUB_ENV
+
+      - name: Remove signing keychain
+        # Signing is done: nothing after this, create-dmg included, can sign as the developer
+        if: env.SIGNED == 'true'
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db"
 
       - name: Build (unsigned)
         if: env.SIGNED != 'true'
@@ -145,6 +157,10 @@ jobs:
 
       - name: Notarize DMG
         if: env.SIGNED == 'true'
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+          TEAM_ID: ${{ secrets.TEAM_ID }}
         run: |
           # Credentials passed directly: a stored keychain profile would land in the default
           # keychain, which the search list above no longer includes.
@@ -228,5 +244,6 @@ jobs:
             "${FLAGS[@]}"
 
       - name: Cleanup keychain
+        # A failed run can stop before the keychain is removed
         if: always() && env.SIGNED == 'true'
         run: security delete-keychain $RUNNER_TEMP/signing.keychain-db 2>/dev/null || true

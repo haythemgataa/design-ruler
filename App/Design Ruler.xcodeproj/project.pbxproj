@@ -141,10 +141,11 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+				};
 			};
 			buildConfigurationList = 10B11EAD51AE24ADA1898C80 /* Build configuration list for PBXProject "Design Ruler" */;
-			compatibilityVersion = "Xcode 14.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -159,6 +160,7 @@
 				28CBAF0E792A1864BD9C5505 /* XCLocalSwiftPackageReference "../raycast/swift/DesignRuler" */,
 			);
 			preferredProjectObjectVersion = 77;
+			productRefGroup = 8DED9BB14227C1EF8B3D943B /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
