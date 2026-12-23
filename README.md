@@ -33,13 +33,13 @@ Graticule lives in the menu bar, with no Dock icon or Cmd+Tab entry. Change keyb
 
 ## Commands
 
-### Measure
+### <img src="docs/icons/measure.svg" width="22" valign="middle" alt=""> Measure
 
 Freeze your screen and measure pixel distances between any two edges — instantly.
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/measure-01-dark.png"><img src="docs/screenshots/measure-01.png" width="49%" alt="Hover to measure anything: the crosshair on a button reads W 32 × H 32"></picture>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/measure-02-dark.png"><img src="docs/screenshots/measure-02.png" width="49%" alt="Drag to measure areas: selections around a search field and a button group read 197 × 32 and 57 × 32"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/measure-01-dark.png"><img src="docs/screenshots/measure-01.png" width="49%" alt="Hover to measure anything: the crosshair in a card reads W 160 × H 96"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/measure-02-dark.png"><img src="docs/screenshots/measure-02.png" width="49%" alt="Drag to measure areas: selections around a search field and a button group read 200 × 32 and 88 × 32"></picture>
 </p>
 
 - **Fullscreen overlay** with a frozen screenshot as background — no visual disruption
@@ -52,19 +52,19 @@ Freeze your screen and measure pixel distances between any two edges — instant
 - **Count 1px borders** — Smart (default) counts them or not, whichever fits the 4px grid; or Always / Never. A green tick marks an edge where a border was counted
 - **Zoom-aware** — edge detection, crosshair, and selections stay accurate at 2x and 4x; arrow-key skipping peek-pans to reveal edges outside the zoomed viewport
 
-### Alignment Guides
+### <img src="docs/icons/alignment-guides.svg" width="22" valign="middle" alt=""> Alignment Guides
 
 Place horizontal and vertical guide lines anywhere on screen to check element alignment.
 
 <p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/alignment-guides-01-dark.png"><img src="docs/screenshots/alignment-guides-01.png" width="49%" alt="Line things up: vertical and horizontal guides in different colors along a sidebar, with the color picker"></picture>
-  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/alignment-guides-02-dark.png"><img src="docs/screenshots/alignment-guides-02.png" width="49%" alt="Know where every guide sits: a horizontal guide along two buttons with its Y 761 position pill"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/alignment-guides-01-dark.png"><img src="docs/screenshots/alignment-guides-01.png" width="49%" alt="Line things up: vertical and horizontal guides in different colors along a sidebar, with the color ring"></picture>
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/alignment-guides-02-dark.png"><img src="docs/screenshots/alignment-guides-02.png" width="49%" alt="Know where every guide sits: a horizontal guide under two buttons with its Y 417 position pill"></picture>
 </p>
 
 - **Fullscreen overlay** — click anywhere to place a guide line
 - **Tab** toggles between vertical and horizontal guide orientation
 - **Spacebar** cycles through 5 color presets: dynamic, red, green, orange, blue
-- **Color ring** around the cursor shows the current color and fades after ~1 second
+- **Color ring** turns around the cursor, with the current color on the guide, and folds away after ~1 second
 - **Hover a placed line** to enter remove mode — it turns red and dashed with a "Remove" pill
 - **Click a hovered line** to remove it
 - **Position pill** on the line you're placing shows its exact X or Y coordinate
@@ -132,7 +132,7 @@ Signed releases update themselves with [Sparkle](https://sparkle-project.org), a
 
 ## Keyboard Reference
 
-### Measure
+### <img src="docs/icons/measure.svg" width="18" valign="middle" alt=""> Measure
 
 | Key | Action |
 |---|---|
@@ -143,7 +143,7 @@ Signed releases update themselves with [Sparkle](https://sparkle-project.org), a
 | Z | Cycle zoom (1x → 2x → 4x → 1x) |
 | ESC | Exit |
 
-### Alignment Guides
+### <img src="docs/icons/alignment-guides.svg" width="18" valign="middle" alt=""> Alignment Guides
 
 | Key | Action |
 |---|---|
