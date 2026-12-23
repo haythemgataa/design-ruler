@@ -8,7 +8,7 @@ final class EdgePositionTests: XCTestCase {
     func testDistancesAreMeasuredFromTheCornerOfTheCursorsPixel() throws {
         // The solid button on the white card spans x 44...124 and y 152...184
         for scale in [1, 2] {
-            let shot = Screenshot(Scene.cards.image(scale: scale), scale: scale, borders: .never)
+            let shot = Screenshot(Scene.cards.image(scale: scale), scale: scale, borders: .off)
             for step in 0..<10 {
                 let offset = CGFloat(step) / 10
                 let edges = try XCTUnwrap(shot.detector.moved(to: CGPoint(x: 84 + offset, y: 168 + offset)))
@@ -25,7 +25,7 @@ final class EdgePositionTests: XCTestCase {
     func testALineWithNoEdgeCountsToTheScreensEdgeFromTheSameCorner() throws {
         // In the gap between the two cards nothing is above or below: the height is the screen's,
         // whatever part of its pixel the cursor is on
-        let shot = Screenshot(Scene.cards.image(scale: 2), scale: 2, borders: .never)
+        let shot = Screenshot(Scene.cards.image(scale: 2), scale: 2, borders: .off)
         for offset in [CGFloat(0), 0.2, 0.49] {
             XCTAssertEqual(shot.reading(at: CGPoint(x: 252 + offset, y: 100 + offset)), Reading(40, 300))
         }

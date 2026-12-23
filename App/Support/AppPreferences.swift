@@ -11,9 +11,12 @@ final class AppPreferences {
         set { UserDefaults.standard.set(!newValue, forKey: "hideHintBar") }
     }
 
-    var corrections: String {
-        get { UserDefaults.standard.string(forKey: "corrections") ?? "smart" }
-        set { UserDefaults.standard.set(newValue, forKey: "corrections") }
+    /// Count 1px Borders: a box measures with its own 1px border. Kept under the key of the menu
+    /// it replaces (Smart / Always / Never), so a Never from an older version carries over as off
+    /// and the other two as on.
+    var countsBorders: Bool {
+        get { UserDefaults.standard.string(forKey: "corrections") != "none" }
+        set { UserDefaults.standard.set(newValue ? "own" : "none", forKey: "corrections") }
     }
 
     /// Start Alignment Guides with `guideStyle` / `guideDirection` instead of dynamic and vertical.

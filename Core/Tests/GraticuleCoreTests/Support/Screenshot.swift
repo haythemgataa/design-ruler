@@ -9,11 +9,7 @@ struct Screenshot {
 
     init(_ image: CGImage, scale: Int, borders: Borders) {
         size = CGSize(width: image.width / scale, height: image.height / scale)
-        switch borders {
-        case .never: detector.correctionMode = .none
-        case .always: detector.correctionMode = .include
-        case .smart: detector.correctionMode = .smart
-        }
+        detector.countsBorders = borders == .on
         detector.applyCapture(cgImage: image, screenFrame: CGRect(origin: .zero, size: size))
     }
 

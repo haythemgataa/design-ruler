@@ -72,8 +72,8 @@ Core (Core/) — GraticuleCore, a local Swift package with no dependencies (open
       ├─ Measure/
       │   ├─ MeasureCoordinator.swift   — open class, OverlayCoordinator subclass
       │   ├─ MeasureWindow.swift        — OverlayWindow subclass, edge detection + drag
-      │   ├─ EdgeDetector.swift         — one screen's detector: skip state, border mode (smart corrections), snap
-      │   ├─ ColorMap.swift             — the capture's bytes, the edge scan (flat / trend), 1px borders, drag snap
+      │   ├─ EdgeDetector.swift         — one screen's detector: skip state, Count 1px Borders, snap
+      │   ├─ ColorMap.swift             — the capture's bytes, the edge scan (flat / trend), 1px borders and whose they are, drag snap
       │   ├─ DirectionalEdges.swift     — EdgeHit + DirectionalEdges models
       │   ├─ CrosshairView.swift        — 4 lines, cross-feet, W×H pill (via PillRenderer)
       │   ├─ SelectionManager.swift     — drag lifecycle, edge snapping, hover tracking
@@ -252,7 +252,7 @@ The cursor screen gets the hint bar; other screens get `hideHintBar: true`.
 ## 6. Edge Detection Algorithm
 
 `ColorMap` holds one screen's capture and scans it. `EdgeDetector` adds the cursor, the arrow-key
-skips and the Count 1px Borders mode. `swift test --package-path Core` covers all of it (see Tests below).
+skips and Count 1px Borders. `swift test --package-path Core` covers all of it (see Tests below).
 
 ### The capture's own bytes
 `ColorMap(capture:)` reads the capture's bytes as they are (BGRA from ScreenCaptureKit; the order of
@@ -294,13 +294,30 @@ At each edge the scan also looks for a 1px border starting there: a line of one 
 2 levels) no wider than a point, with a change of 4 or more on its far side, after which the color
 settles (a tight shadow goes on fading). A single pixel only counts if it turns back on some channel
 (darker than both sides, say), so anti-aliasing is never a border, and a hairline (one device pixel
-at 2x) counts as its own width. One scan serves the three modes; the mode decides whether the border
-counts (`corrections` preference, shown as "Count 1px Borders": Smart / Always / Never):
-- **smart** — tries all 4 combinations per axis (each end with or without its border) and picks
-  the first whose size lands on the 4px grid, counting borders where it can
-- **include** — counts every 1px border a line reaches, a neighbor's too: from outside a bordered
-  box the reading is 1 more per border
-- **none** — never counts one
+at 2x) counts as its own width.
+
+**Whose border it is** decides whether it counts (Count 1px Borders, on by default). A border goes
+around its box, so at its ends it turns toward the box:
+- **It turns back around where the scan came from**: the border of the box being measured. Counted,
+  so a bordered box reads its outer size, whatever the number.
+- **It turns away**: a neighbor's border. Not counted, so a gap reads the gap.
+- **It turns neither way, or both**: a divider, a grid line, a border two boxes share, a line whose
+  ends are off the screen or under something. Not counted.
+
+`ColorMap.side(ofBorderAt:)` follows the line both ways along its length to where it stops being
+that line, and reads the turn there:
+- A square corner: over the line's last pixels, its color carries on to one side for 3 pixels.
+- A rounded corner: the line drifts toward its box, so of its two pixels the one away from the box
+  loses the border's color first. A line one pixel wide (a border at 1x, a hairline) has no two
+  pixels to compare: it is followed into the curve, a pixel over at most on each row, for as long
+  as it stands out from the pixels around it.
+- A turn weighs as much as the color it turns into differed from the border's, and one side has to
+  weigh twice the other. A shadow that happens to have the border's color where the line ends
+  weighs next to nothing.
+
+A drag is around its object, so the object's border is its own and counts. After an arrow-key skip
+the line ends in another box, whose far border is that box's own and counts. With the switch off
+no border counts and none of this runs. It costs about 13 µs a mouse move.
 
 A counted border gets the green tick (`EdgeHit.borderAbsorbed`).
 
@@ -354,8 +371,8 @@ line would disappear.
 `ColorMap.snap` scans inward from 7 points on each side of the dragged rect, with the same scan as
 hovering: it passes a shadow and stops at the card or window that casts it. Each side takes its
 outermost hit (at least 2 of the 7 must find an edge, or the snap fails and the selection shakes).
-The mode then applies to the object's own 1px border as it would to a hover inside it, so a drag
-around a box reads what hovering in it reads.
+With Count 1px Borders on, the object's own 1px border is part of it, as it is for a hover inside,
+so a drag around a box reads what hovering in it reads.
 
 ### Screen Boundary Handling
 - Clamp cursor pixel coords: `min(max(px, 0), width - 1)`
@@ -375,7 +392,7 @@ middle of that pixel and steps from pixel to pixel; at 1x it stays on the cursor
 ### Tests
 `swift test --package-path Core` (CI runs it). `Tests/GraticuleCoreTests/Support/Scenes.swift`
 describes five scenes (flat cards, borders, gradients, shadows, bordered cards with shadows) with the reading every hover and drag
-should give in each mode. Each scene is read drawn in code at 2x and 1x, dithered in code, and from
+should give with Count 1px Borders on and off. Each scene is read drawn in code at 2x and 1x, dithered in code, and from
 two captures of a MacBook Pro's display (`Fixtures/`: the scene in a web view, and drawn by an AppKit
 view, which that display's capture dithers), at a spread of cursor positions around each case.
 - Changing a scene's boxes means retaking the captures: `Core/Tests/FixtureCapture/capture.sh`.
@@ -589,7 +606,7 @@ UserDefaults via `AppPreferences`:
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | hideHintBar | Bool | false | Read and written inverted as `AppPreferences.showHintBar`: the Show Hint Bar switch (General tab, on by default) |
-| corrections | String | "smart" | "Count 1px Borders" menu: Smart / Always / Never (values smart, include, none; Measure tab) |
+| corrections | String | unset | Read and written as `AppPreferences.countsBorders`: the Count 1px Borders switch (Measure tab, on by default). "none" is off, anything else on ("own" once the switch is used), so a choice from the Smart / Always / Never menu it replaced carries over: Never as off, the other two as on |
 | remembersGuideStyle | Bool | false | Remember Color and Direction: start Guides with `guideStyle`/`guideDirection` (Alignment tab) |
 | guideStyle | String | "dynamic" | Color the last Guides session ended with (`GuideLineStyle` raw value). Saved even while Remember is off |
 | guideDirection | String | "vertical" | Direction the last Guides session ended with: vertical, horizontal. Saved even while Remember is off |
@@ -832,7 +849,7 @@ private func launchMeasure() {
     guard canRecordScreen() else { return }
     hotkeyController.sessionStarted(command: .measure)
     let prefs = AppPreferences.shared
-    MeasureCoordinator.shared.run(hideHintBar: !prefs.showHintBar, corrections: prefs.corrections)
+    MeasureCoordinator.shared.run(hideHintBar: !prefs.showHintBar, countsBorders: prefs.countsBorders)
 }
 
 private func launchAlignmentGuides() {
@@ -922,7 +939,7 @@ Session guards prevent overlapping invocations:
 - General: header (name with a Beta badge for 0.x versions, "Version X (build)", Check for
   Updates…), Launch at Login, Show Hint Bar, auto-update toggle, footer (copyright, View on GitHub)
 - Measure: header, Keyboard Shortcut row (recorder, footer on toggle-off / cross-switch), Measurements
-  (Count 1px Borders menu: Smart / Always / Never, with a short per-mode explanation; the footer says the green tick
+  (Count 1px Borders switch, with a short explanation of what on or off does; the footer says the green tick
   `CrosshairView` draws marks an edge whose border was counted, with "green" in that color)
 - Alignment: header, Keyboard Shortcut row (same), Guides (Remember Color and Direction →
   `remembersGuideStyle`)
@@ -930,7 +947,7 @@ Session guards prevent overlapping invocations:
   unsigned beta) disable Check for Updates and the auto-update toggle, and the toggles' footer links
   to GitHub Releases
 - Every row uses `SettingLabel`: title and a one-line explanation, no icon.
-  Count 1px Borders' explanation follows the selected mode. `ShortcutRow(command:)` wraps
+  Count 1px Borders' explanation follows the switch. `ShortcutRow(command:)` wraps
   `ShortcutRecorder`, which rejects the other command's shortcut (read from KeyboardShortcuts, so it
   works across the Measure and Alignment tabs and in onboarding); the row replaces its explanation
   with an orange warning
@@ -1219,11 +1236,25 @@ Bugs encountered and fixed — avoid re-introducing these:
   mouse-move handler returns before the crosshair, and the selections' outlines in the lens stayed
   where the lens had been. Every path of a mouse move has to update what shows in the lens.
 
+- **Guessing whether a border counts from the size it gives**: Smart took the first mix of counted
+  and uncounted borders whose size landed on the 4pt grid. A bordered box then read its outer size,
+  its inner size or neither by its size modulo 4 (320 read 320, 322 read 320, 321 read 320 with one
+  border of two), a 10pt gap between two bordered buttons read 12, and Always added the neighbors'
+  borders to every gap. Whose border it is decides (section 6): on a page of 141 points with known
+  answers Smart agreed with that on 83, Always on 102. What went with Smart: a box whose inside is
+  on the grid with its border around it (82 × 34 for 80 × 32) reads its outer size; turn the switch
+  off for insides.
+
+- **Looking past a line's end for its turn**: the first version of `side(ofBorderAt:)` looked a few
+  points beyond the end of a border for its color turning one way, and took a neighbor for the turn
+  (a box a point lower, 8pt away). Read the turn at the line's own end: its last pixels, the next
+  row, or the line itself followed into its curve.
+
 - **Asking the color behind a border to settle**: a tight shadow's first pixel stands apart from
   the next like a border does, so the scan only called a line a border when the color behind it
   settled. Behind the border of a card that also has a shadow it never does: under Smart and Always
   a 320 × 124 card read 318 × 123 (no border counted where the shadow follows it), and a gap
-  beside it read up to 4 points off, in every browser. 0.2.3 had those borders right (and counted
+  beside it read up to 4 points off, in every browser (Smart and Always were the modes then). 0.2.3 had those borders right (and counted
   bare shadows as borders). A border is told from a shadow by being exactly one color for a point
   with a break behind it, on three rows of pixels, or further along the line (section 6).
 
@@ -1373,18 +1404,22 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] Mouse move resets skip counts
 - [ ] Arrow keys glide the arm to the new edge; moving the mouse mid-glide puts the crosshair right
 - [ ] Drag-to-select snaps to edges (the outline visibly moves), minimum 4x4px enforced
-- [ ] Dragging around a bordered button shows the same W × H as hovering inside it (every mode)
+- [ ] Dragging around a bordered button shows the same W × H as hovering inside it (Count 1px Borders on and off)
 - [ ] `swift test --package-path Core` passes
 - [ ] Lines run through gradients and soft shadows and stop at the hard edge behind: a gradient
   button reads its full size, the gap between two shadowed cards reads card to card
 - [ ] A solid shape in a native (AppKit-drawn) window reads its full size on a MacBook's own display
-- [ ] Always: no green tick on a pill's rounded end or on a shadow; a hairline border adds half a point
-- [ ] A card with a 1px border and a shadow (most cards on the web) reads its full size under Smart
-  and Always and its inside under Never, the same in its middle and near its corners; the gap
+- [ ] No green tick on a pill's rounded end or on a shadow; a hairline border adds half a point
+- [ ] A card with a 1px border and a shadow (most cards on the web) reads its full size with Count
+  1px Borders on and its inside with it off, the same in its middle and near its corners; the gap
   between two such cards reads card to card; a drag around one reads what a hover inside reads
 - [ ] Dragging around a shadowed card or a window snaps to it, not to its shadow
 - [ ] Hover selection shows pointing hand, click removes
-- [ ] Count 1px Borders preference works: Smart / Always / Never (values smart, include, none)
+- [ ] Count 1px Borders on: a bordered box reads its outer size whatever the number (101 wide reads
+  101), green ticks at both ends, square and rounded corners alike; a gap between two bordered
+  boxes reads the gap, no ticks; a divider (a header's bottom line, a sidebar's edge, a table's
+  grid line) gets no tick
+- [ ] Count 1px Borders off: no ticks anywhere, a bordered box reads its inside
 - [ ] Scrolling (wheel and two fingers) and pinching zoom smoothly between 1x and 16x; Z steps
   2x, 4x, 8x, 16x and back to 1x
 - [ ] The lens opens out of the cursor, grows with the zoom, and its ticks turn with it; it closes
@@ -1482,7 +1517,7 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] Section footers line up with the section headers and the rows' titles
 - [ ] Switching tabs resizes the window to the tab (animated, top edge fixed; instant with Reduce
   Motion), no tab clipped; opens at the right height with no jump
-- [ ] Changing Show Hint Bar/corrections in Settings takes effect on next session; Show Hint Bar is on
+- [ ] Changing Show Hint Bar or Count 1px Borders in Settings takes effect on next session; Show Hint Bar is on
   by default, and a Hide Hint Bar choice from an older version carries over (inverted)
 - [ ] Remember Color and Direction off: every Guides session starts dynamic + vertical
 - [ ] Remember on: Guides start with the last session's color and direction on every screen (preview
@@ -1496,7 +1531,9 @@ Bugs encountered and fixed — avoid re-introducing these:
   auto-update toggle are disabled and the toggles' footer links to GitHub Releases
 - [ ] Each tab opens with its icon, name and description; the icon (the app's in General) switches to
   its dark variant in dark mode
-- [ ] Count 1px Borders' explanation follows the selected mode; the footer's "green" matches the
+- [ ] Count 1px Borders is a switch, on by default; a Never from an older version shows as off,
+  Smart and Always as on
+- [ ] Count 1px Borders' explanation follows the switch; the footer's "green" matches the
   overlay's green tick
 - [ ] Shortcut recorders in the Measure and Alignment tabs accept key combinations
 - [ ] Assigned hotkey fires from any external app (Figma, Finder, etc.)

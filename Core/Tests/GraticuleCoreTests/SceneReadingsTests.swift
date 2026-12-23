@@ -1,7 +1,7 @@
 import XCTest
 import GraticuleCore
 
-/// Every hover and drag of every test scene, under the three Count 1px Borders modes, on images
+/// Every hover and drag of every test scene, with Count 1px Borders on and off, on images
 /// made four ways: drawn in code, dithered in code, and captured from a real screen twice.
 final class SceneReadingsTests: XCTestCase {
     /// Checks one image of a scene. `dithered`: its flat colors carry a wide-gamut capture's

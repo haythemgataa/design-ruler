@@ -141,7 +141,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
         guard canRecordScreen() else { return }
         hotkeyController.sessionStarted(command: .measure)
         let prefs = AppPreferences.shared
-        MeasureCoordinator.shared.run(hideHintBar: !prefs.showHintBar, corrections: prefs.corrections)
+        MeasureCoordinator.shared.run(hideHintBar: !prefs.showHintBar, countsBorders: prefs.countsBorders)
     }
 
     /// Starts with the remembered color and direction when Remember is on, else dynamic and vertical

@@ -3,7 +3,7 @@ import GraticuleCore
 
 /// Arrow keys push a line to the next edge, Shift+arrow brings it back, and both stop at the ends.
 final class ArrowKeyTests: XCTestCase {
-    private func shot(_ scene: Scene, _ borders: Borders = .never) -> Screenshot {
+    private func shot(_ scene: Scene, _ borders: Borders = .off) -> Screenshot {
         Screenshot(scene.image(scale: 2), scale: 2, borders: borders)
     }
 
@@ -18,9 +18,11 @@ final class ArrowKeyTests: XCTestCase {
     }
 
     func testCountedBordersAreMarkedOnTheWay() {
-        // Always: every 1px border a line reaches is counted, from inside a box and from outside
-        XCTAssertEqual(shot(.cards, .always).presses(.right, from: CGPoint(x: 128, y: 80)),
-                       ["104+", "145+", "208+", "232", "257+", "464+", "505+", "568+", "end"])
+        // A border counts where it is the border of the box the line ends in: leaving the first
+        // card, and at the far side of each card the line has entered. Not where it reaches a card
+        // from outside
+        XCTAssertEqual(shot(.cards, .on).presses(.right, from: CGPoint(x: 128, y: 80)),
+                       ["104+", "144", "208+", "232", "256", "464+", "504", "568+", "end"])
     }
 
     func testPressesPassThroughGradientsAndShadows() {

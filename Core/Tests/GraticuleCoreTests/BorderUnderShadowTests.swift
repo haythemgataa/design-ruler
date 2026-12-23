@@ -48,8 +48,8 @@ final class BorderUnderShadowTests: XCTestCase {
 
     func testABorderIsFollowedToWhereItsShadowGivesItAway() {
         let image = card(divider: false)
-        XCTAssertEqual(Screenshot(image, scale: 2, borders: .always).reading(at: CGPoint(x: 50, y: 50)), Reading(60, 60))
-        XCTAssertEqual(Screenshot(image, scale: 2, borders: .never).reading(at: CGPoint(x: 50, y: 50)), Reading(58, 58))
+        XCTAssertEqual(Screenshot(image, scale: 2, borders: .on).reading(at: CGPoint(x: 50, y: 50)), Reading(60, 60))
+        XCTAssertEqual(Screenshot(image, scale: 2, borders: .off).reading(at: CGPoint(x: 50, y: 50)), Reading(58, 58))
     }
 
     /// A divider inside the card touches its border. Below it, the border still has to be followed
@@ -57,10 +57,11 @@ final class BorderUnderShadowTests: XCTestCase {
     func testALineTouchingTheBorderDoesNotEndIt() {
         let image = card(divider: true)
         // Down: the card's bottom, 70. Up: the divider, whose near side is at 26
-        XCTAssertEqual(Screenshot(image, scale: 2, borders: .never).reading(at: CGPoint(x: 50, y: 50)), Reading(58, 43))
-        // Always counts the card's borders and the divider
-        XCTAssertEqual(Screenshot(image, scale: 2, borders: .always).reading(at: CGPoint(x: 50, y: 50)), Reading(60, 45))
+        XCTAssertEqual(Screenshot(image, scale: 2, borders: .off).reading(at: CGPoint(x: 50, y: 50)), Reading(58, 43))
+        // The card's borders are its own. The divider is no one's: it runs into the card's border
+        // at both ends and turns neither way
+        XCTAssertEqual(Screenshot(image, scale: 2, borders: .on).reading(at: CGPoint(x: 50, y: 50)), Reading(60, 44))
         // Above the divider nothing is in the way
-        XCTAssertEqual(Screenshot(image, scale: 2, borders: .always).reading(at: CGPoint(x: 50, y: 18)).map(\.w), 60)
+        XCTAssertEqual(Screenshot(image, scale: 2, borders: .on).reading(at: CGPoint(x: 50, y: 18)), Reading(60, 15))
     }
 }

@@ -170,6 +170,18 @@ package final class ColorMap {
     package struct Stop: Equatable {
         package let steps: Int
         package let border: Int
+        /// Which side of it the border wraps around: `.near` is the box the scan came from.
+        package var wraps: Side = .neither
+    }
+
+    /// What a 1px border belongs to, from where a scan reached it.
+    package enum Side: Equatable {
+        /// It turns back around where the scan came from: the border of the box being measured.
+        case near
+        /// It turns away, around what lies past it: a neighbor's border.
+        case far
+        /// It turns neither way, or both: a divider, a grid line, or a line whose ends can't be seen.
+        case neither
     }
 
     /// How the scan reads the area it is in.
@@ -613,7 +625,7 @@ package final class ColorMap {
         }
 
         /// The edge on one side, with its 1px border counted or not.
-        package func edge(_ direction: EdgeDetector.Direction, countingBorder: Bool) -> EdgeHit? {
+        private func edge(_ direction: EdgeDetector.Direction, countingBorder: Bool) -> EdgeHit? {
             let stop: Stop?
             switch direction {
             case .left: stop = left
@@ -629,26 +641,93 @@ package final class ColorMap {
             return EdgeHit(distance: CGFloat(towardOrigin ? steps - 1 : steps) / scale, borderAbsorbed: counted)
         }
 
-        package func edges(countingBorders: Bool) -> DirectionalEdges {
-            DirectionalEdges(cursorPosition: cursor, origin: origin,
-                             left: edge(.left, countingBorder: countingBorders),
-                             right: edge(.right, countingBorder: countingBorders),
-                             top: edge(.top, countingBorder: countingBorders),
-                             bottom: edge(.bottom, countingBorder: countingBorders))
+        /// The edges around the cursor. `countingOwnBorders`: a 1px border counts where it is the
+        /// measured box's own (`Stop.wraps`, which the scan has to have found). Never a neighbor's,
+        /// never a divider.
+        package func edges(countingOwnBorders: Bool) -> DirectionalEdges {
+            func hit(_ direction: EdgeDetector.Direction, _ stop: Stop?) -> EdgeHit? {
+                edge(direction, countingBorder: countingOwnBorders && stop?.wraps == .near)
+            }
+            return DirectionalEdges(cursorPosition: cursor, origin: origin,
+                                    left: hit(.left, left), right: hit(.right, right), top: hit(.top, top), bottom: hit(.bottom, bottom))
         }
     }
 
     /// Scan from a screen point (CG coords) in the four directions, skipping `skip…` nearer edges.
+    /// `findingSides` also works out whose border each stop's is (`Stop.wraps`), which costs a walk along it.
     package func scan(from point: CGPoint, skipLeft: Int = 0, skipRight: Int = 0,
-                      skipTop: Int = 0, skipBottom: Int = 0) -> Scan {
+                      skipTop: Int = 0, skipBottom: Int = 0, findingSides: Bool = false) -> Scan {
         let px = min(max(Int((point.x - screenFrame.origin.x) * scale), 0), width - 1)
         let py = min(max(Int((point.y - screenFrame.origin.y) * scale), 0), height - 1)
+        func stop(_ dx: Int, _ dy: Int, _ skip: Int) -> Stop? {
+            guard var stop = walk(x: px, y: py, dx: dx, dy: dy, skip: skip) else { return nil }
+            if findingSides, stop.border > 0 {
+                stop.wraps = side(ofBorderAt: stop.steps, width: stop.border, on: Line(self, x: px, y: py, dx: dx, dy: dy))
+            }
+            return stop
+        }
         return Scan(cursor: point,
-                    left: walk(x: px, y: py, dx: -1, dy: 0, skip: skipLeft),
-                    right: walk(x: px, y: py, dx: 1, dy: 0, skip: skipRight),
-                    top: walk(x: px, y: py, dx: 0, dy: -1, skip: skipTop),
-                    bottom: walk(x: px, y: py, dx: 0, dy: 1, skip: skipBottom),
+                    left: stop(-1, 0, skipLeft), right: stop(1, 0, skipRight),
+                    top: stop(0, -1, skipTop), bottom: stop(0, 1, skipBottom),
                     pixel: (px, py), frame: screenFrame, scale: scale)
+    }
+
+    /// Which side of it the border that starts at `edge` wraps around.
+    ///
+    /// A border goes around its box, so at its ends it turns toward the box. The scan follows the
+    /// line both ways along its length to where it stops being that line, and reads the turn there:
+    /// - A square corner: over the line's last pixels its color carries on to one side, as the
+    ///   border of the next side.
+    /// - A rounded corner: the line drifts toward the box, so the pixel on its other side is the
+    ///   first to lose the border's color.
+    /// A turn shows against the color it turns into, and weighs as much as that color differed
+    /// from the border's: a shadow that happens to have the border's color weighs next to nothing.
+    private func side(ofBorderAt edge: Int, width: Int, on line: Line) -> Side {
+        guard edge >= 1 else { return .neither }
+        let border = line.color(edge)
+        let across = 3      // pixels to the side of the line that must carry its color at a square corner
+        var near: Int32 = 0, far: Int32 = 0
+        func isBorder(_ color: Color?) -> Bool { color.map { Self.change($0, border) <= Tune.borderSame } ?? false }
+        // What a turn to each side would show against: the colors beside the line where the scan crossed it
+        let nearWeight = Self.change(line.color(edge - 1), border)
+        let farWeight = line.at(edge + width).map { Self.change($0, border) } ?? 0
+
+        for direction in [-1, 1] {
+            // To the end of the line: the same pixels on every row
+            var end = 0
+            while let beside = line.beside(direction * (end + 1)), (0..<width).allSatisfy({ isBorder(beside.at(edge + $0)) }) { end += 1 }
+
+            var turned = false
+            for row in max(end - width + 1, 1)...max(end, 1) {
+                guard let beside = line.beside(direction * row) else { break }
+                if (1...across).allSatisfy({ isBorder(beside.at(edge - $0)) }) { near = max(near, nearWeight); turned = true }
+                if (1...across).allSatisfy({ isBorder(beside.at(edge + width - 1 + $0)) }) { far = max(far, farWeight); turned = true }
+            }
+            guard !turned, let beside = line.beside(direction * (end + 1)) else { continue }
+            if width > 1 {
+                let nearEndHolds = isBorder(beside.at(edge)), farEndHolds = isBorder(beside.at(edge + width - 1))
+                if nearEndHolds, !farEndHolds { near = max(near, nearWeight) }
+                if farEndHolds, !nearEndHolds { far = max(far, farWeight) }
+            } else {
+                // One pixel wide (a border at 1x, a hairline at 2x): it has no two ends to compare.
+                // Follow it into the curve instead, a pixel over at most on each row, as long as
+                // it stands out from the pixels around it, and see which way it goes.
+                var position = edge
+                for row in (end + 1)...(end + 10) {
+                    guard let beside = line.beside(direction * row) else { break }
+                    func off(_ step: Int) -> Int32 { beside.at(step).map { Self.change($0, border) } ?? .max }
+                    let best = [position, position - 1, position + 1].min { off($0) < off($1) }!
+                    guard off(best) < .max, off(best) + Tune.borderEdge <= min(off(best - 2), off(best + 2)) else { break }
+                    position = best
+                    if position < edge { near = max(near, nearWeight) }
+                    if position > edge { far = max(far, farWeight) }
+                    if position != edge { break }
+                }
+            }
+        }
+        if near >= Tune.borderEdge, near >= 2 * far { return .near }
+        if far >= Tune.borderEdge, far >= 2 * near { return .far }
+        return .neither
     }
 
     // MARK: - Snap: inward from a dragged rectangle
@@ -657,9 +736,9 @@ package final class ColorMap {
     /// `rect` is in CG screen coords. Returns the snapped rect, or nil unless edges are found on all 4 sides.
     ///
     /// The same scan as hovering, so it passes through a shadow around the object and stops at the
-    /// object. `borders` decides whether the object's own 1px border is part of it, as it does for
-    /// a hover inside: a drag around a box then reads what hovering in it reads.
-    package func snap(_ rect: CGRect, borders: CorrectionMode, samplesPerSide: Int = 7) -> CGRect? {
+    /// object. A drag is around its object, so the object's 1px border is its own: `countingBorder`
+    /// makes it part of the object, as it is for a hover inside.
+    package func snap(_ rect: CGRect, countingBorder: Bool, samplesPerSide: Int = 7) -> CGRect? {
         let s = scale
         let sf = screenFrame
 
@@ -689,26 +768,11 @@ package final class ColorMap {
               let bottom = side(sampleXs.map { walk(x: $0, y: pBottom, dx: 0, dy: -1, limit: down) }, from: pBottom, toward: -1)
         else { return nil }
 
-        let (x0, x1) = Self.span(left, right, borders: borders, scale: s)
-        let (y0, y1) = Self.span(top, bottom, borders: borders, scale: s)
+        let (x0, x1) = countingBorder ? (left.outer, right.outer) : (left.inner, right.inner)
+        let (y0, y1) = countingBorder ? (top.outer, bottom.outer) : (top.inner, bottom.inner)
         guard x0 < x1, y0 < y1 else { return nil }
         return CGRect(x: sf.origin.x + CGFloat(x0) / s, y: sf.origin.y + CGFloat(y0) / s,
                       width: CGFloat(x1 - x0) / s, height: CGFloat(y1 - y0) / s)
-    }
-
-    /// One axis of a snap: both ends with their borders (Always), without (Never), or, under
-    /// Smart, the first mix whose size lands on the 4pt grid, counting borders where it can.
-    private static func span(_ near: (outer: Int, inner: Int), _ far: (outer: Int, inner: Int),
-                             borders: CorrectionMode, scale: CGFloat) -> (Int, Int) {
-        switch borders {
-        case .include: return (near.outer, far.outer)
-        case .none: return (near.inner, far.inner)
-        case .smart:
-            let options = [(near.outer, far.outer), (near.outer, far.inner), (near.inner, far.outer), (near.inner, far.inner)]
-            let sizes = options.map { Int(CGFloat($0.1 - $0.0) / scale) }
-            if sizes[0] == sizes[3] { return options[0] }
-            return options[sizes.firstIndex { $0 % 4 == 0 } ?? 0]
-        }
     }
 
     private func evenlySpaced(from start: Int, to end: Int, count: Int) -> [Int] {

@@ -6,11 +6,12 @@ import AppKit
 open class MeasureCoordinator: OverlayCoordinator {
     public static let shared = MeasureCoordinator()
 
-    private var correctionMode: CorrectionMode = .smart
+    private var countsBorders = true
     private var detectors: [ObjectIdentifier: EdgeDetector] = [:]
 
-    public func run(hideHintBar: Bool, corrections: String) {
-        correctionMode = CorrectionMode(rawValue: corrections) ?? .smart
+    /// `countsBorders`: Count 1px Borders. A box measures with its own 1px border; off, without any.
+    public func run(hideHintBar: Bool, countsBorders: Bool) {
+        self.countsBorders = countsBorders
         super.run(hideHintBar: hideHintBar)
     }
 
@@ -22,7 +23,7 @@ open class MeasureCoordinator: OverlayCoordinator {
         let captures = super.captureAllScreens()
         for (screen, image) in captures {
             let detector = EdgeDetector()
-            detector.correctionMode = correctionMode
+            detector.countsBorders = countsBorders
             if let image {
                 detector.applyCapture(cgImage: image, screenFrame: CoordinateConverter.appKitRectToCG(screen.frame))
             }
