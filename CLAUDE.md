@@ -315,7 +315,8 @@ as it does where a shadow alone leaves a card. Three things tell the two apart:
   sides have to show the same line (`proven`).
 - **Along the line.** Where nothing behind the line tells (it blends into the shadow), the scan
   follows it along the side of its box, up to 256 points, to where the shadow is lighter (near a
-  corner) and gives it away. The reading is then the same anywhere inside the card.
+  corner) and gives it away. It goes on past whatever touches the line on the way, such as a
+  divider inside the card. The reading is then the same anywhere inside the card.
 
 Coming from outside, through the shadow, the trend breaks a pixel or two before the border, or
 runs over it and breaks at the card. `borderReached` looks for the same kind of line just before
@@ -1229,7 +1230,8 @@ Bugs encountered and fixed — avoid re-introducing these:
 - **Treating a 1px border's proof as a matter of one row**: the same border reads differently a
   few points away, where the shadow behind it is lighter or darker (near a corner, or on the side
   the shadow is offset from), so a card read 120 in its middle and 118 near its corners. Whether
-  a line is a border is a property of the line: follow it along its box before giving up.
+  a line is a border is a property of the line: follow it along its box before giving up, and
+  don't stop where a divider inside the card touches it (`BorderUnderShadowTests`).
 
 - **A snap that ignores Count 1px Borders**: the drag snap always took the outer box, so a field
   80 × 32 inside a 1px border read 80 × 32 hovered and 82 × 34 dragged under Smart. The snap applies

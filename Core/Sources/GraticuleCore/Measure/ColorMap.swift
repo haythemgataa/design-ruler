@@ -397,8 +397,9 @@ package final class ColorMap {
         let reach = Tune.followReach * max(Int(scale.rounded()), 1)
         for direction in [-1, 1] {
             for side in 1...reach {
-                guard let beside = line.beside(direction * side),
-                      sameLine(beside, as: line, from: edge, width: here.width, neighbor: edge - 1) else { break }
+                guard let beside = line.beside(direction * side), sameLine(beside, as: line, from: edge, width: here.width) else { break }
+                // Where something touches the line (a divider inside the card), it goes on behind it
+                guard sameColor(beside, as: line, at: edge - 1) else { continue }
                 let there = borderLine(at: edge, before: before, on: beside)
                 if there.width == here.width, proven(there, at: edge, before: before, on: beside) { return here.width }
             }
@@ -427,14 +428,18 @@ package final class ColorMap {
         return true
     }
 
-    /// Whether `other`, a parallel line, crosses the same line: the same `width` pixels from `start`,
-    /// and about the same color at `neighbor`, the pixel beside the line on the side of the box it belongs to.
-    private func sameLine(_ other: Line, as line: Line, from start: Int, width: Int, neighbor: Int) -> Bool {
+    /// Whether `other`, a parallel line, crosses the same line: the same `width` pixels from `start`.
+    private func sameLine(_ other: Line, as line: Line, from start: Int, width: Int) -> Bool {
         for step in start..<(start + width) {
             guard let theirs = other.at(step), let ours = line.at(step), Self.change(theirs, ours) <= 1 else { return false }
         }
-        if let theirs = other.at(neighbor), let ours = line.at(neighbor), Self.change(theirs, ours) > Tune.borderSame { return false }
         return true
+    }
+
+    /// Whether `other` has about the color `line` has at `step`: beside a border, the same box.
+    private func sameColor(_ other: Line, as line: Line, at step: Int) -> Bool {
+        guard let theirs = other.at(step), let ours = line.at(step) else { return true }
+        return Self.change(theirs, ours) <= Tune.borderSame
     }
 
     /// The line that starts at `edge`: its width in pixels (0 if nothing there is as thin as a
@@ -555,8 +560,8 @@ package final class ColorMap {
         let reach = Tune.followReach * widest
         for direction in [-1, 1] {
             for side in 1...reach {
-                guard let beside = line.beside(direction * side),
-                      sameLine(beside, as: line, from: object - widest, width: widest, neighbor: object) else { break }
+                guard let beside = line.beside(direction * side), sameLine(beside, as: line, from: object - widest, width: widest) else { break }
+                guard sameColor(beside, as: line, at: object) else { continue }
                 if borderBehind(object, floor: floor, on: beside) == widest, holds(widest, on: beside) { return widest }
             }
         }
