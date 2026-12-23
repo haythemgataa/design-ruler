@@ -10,6 +10,8 @@ private let blue = RGB(64, 122, 237)
 private let edgeLight = RGB.gray(204)
 private let edgeDark = RGB.gray(61)
 private let edgeControl = RGB.gray(180)
+private let pageGray = RGB(243, 244, 246)
+private let edgeGray = RGB(229, 231, 235)
 
 // Two rules the expected readings follow:
 // - Always counts every 1px border a line reaches, a neighbor's too: from outside a bordered box the
@@ -17,7 +19,7 @@ private let edgeControl = RGB.gray(180)
 // - A drag around a box reads what hovering inside it reads, in every mode.
 
 extension Scene {
-    static let all: [Scene] = [cards, borders, gradients, shadows]
+    static let all: [Scene] = [cards, borders, gradients, shadows, raised]
 
     /// Flat colors only: cards and solid buttons on a light and a dark page.
     static let cards = Scene(
@@ -163,5 +165,45 @@ extension Scene {
             Drag("around a shadowed card", .shadow, around: CGRect(x: 40, y: 40, width: 200, height: 120), margin: 30, 200, 120),
             Drag("around the white card on white", .shadow, around: CGRect(x: 552, y: 80, width: 112, height: 80), margin: 16, 112, 80),
         ]
+    )
+
+    /// A 1px border and a shadow on the same card: the web's usual card. The shadow starts at about
+    /// the border's own color, so the border has to be told from the shadow's first pixels.
+    static let raised = Scene(
+        name: "raised",
+        size: CGSize(width: 720, height: 300),
+        background: [Box(0, 0, 720, 300, .solid(pageGray))],
+        boxes: [
+            Box(40, 40, 200, 100, .solid(.white), border: (1, edgeGray), shadow: Shadow(dy: 1, blur: 3, color: RGB(0, 0, 0, 0.1))),
+            Box(264, 40, 200, 100, .solid(.white), border: (1, edgeGray), shadow: Shadow(dy: 1, blur: 3, color: RGB(0, 0, 0, 0.1))),     // 24 right of the first
+            Box(40, 164, 200, 100, .solid(.white), border: (1, edgeGray), shadow: Shadow(dy: 1, blur: 3, color: RGB(0, 0, 0, 0.1))),     // 24 under the first
+            Box(264, 164, 200, 100, .solid(.white), border: (1, edgeGray), radius: 8, shadow: Shadow(dy: 2, blur: 4, color: RGB(0, 0, 0, 0.2))),
+            Box(504, 40, 176, 100, .solid(.white), border: (1, edgeGray), shadow: Shadow(dy: 0, blur: 12, color: RGB(0, 0, 0, 0.12))),
+            Box(504, 164, 176, 100, .solid(.white), border: (1, edgeGray), shadow: Shadow(dy: 8, blur: 16, color: RGB(0, 0, 0, 0.15))),
+        ],
+        probes: [
+            Probe("bordered card with a tight shadow", .shadow, at: 140, 90,
+                  never: Reading(198, 98), always: Reading(200, 100), smart: Reading(200, 100)),
+            Probe("gap between two bordered cards with shadows", .shadow, at: 252, 90,
+                  never: Reading(24, 300), always: Reading(26, 300), smart: Reading(24, 300)),
+            // across: nothing but the page and the ends of shadows, screen edge to screen edge
+            Probe("page between two stacked bordered cards with shadows", .shadow, at: 140, 152,
+                  never: Reading(720, 24), always: Reading(720, 26), smart: Reading(720, 24)),
+            Probe("rounded bordered card with a strong shadow", .shadow, at: 364, 214,
+                  never: Reading(198, 98), always: Reading(200, 100), smart: Reading(200, 100)),
+            Probe("bordered card with an even shadow", .shadow, at: 592, 90,
+                  never: Reading(174, 98), always: Reading(176, 100), smart: Reading(176, 100)),
+            Probe("bordered card with a large shadow", .shadow, at: 592, 214,
+                  never: Reading(174, 98), always: Reading(176, 100), smart: Reading(176, 100)),
+        ],
+        drags: [
+            Drag("around a bordered card with a tight shadow", .shadow, around: CGRect(x: 40, y: 40, width: 200, height: 100),
+                 never: Reading(198, 98), always: Reading(200, 100), smart: Reading(200, 100)),
+            Drag("around a bordered card with an even shadow", .shadow, around: CGRect(x: 504, y: 40, width: 176, height: 100), margin: 16,
+                 never: Reading(174, 98), always: Reading(176, 100), smart: Reading(176, 100)),
+        ],
+        // A border is told from the shadow behind it by being exactly one color for a point: that
+        // takes two pixels a point, and pixels the capture hasn't dithered
+        needs: [.retina, .cleanPixels]
     )
 }

@@ -39,8 +39,12 @@ package final class ColorMap {
         static let settleCount = 3
         static let settleStep: Int32 = 3
         /// A 1px border: pixels within `borderSame` of each other, then a change of `borderEdge`.
+        /// A line of exactly one color (its pixels a level apart at most) stands out at `borderFaint`.
         static let borderSame: Int32 = 2
         static let borderEdge: Int32 = 4
+        static let borderFaint: Int32 = 3
+        /// Points along a box's side to follow a line of one color, looking for what proves it a border.
+        static let followReach = 256
         /// An in-between pixel is only weighed as anti-aliasing where the two sides are this far apart.
         static let antialiasContrast: Float = 8
         /// How far past a break to look for the larger one a ramp is heading for.
@@ -147,6 +151,12 @@ package final class ColorMap {
             step >= -behind && step <= reach ? color(step) : nil
         }
 
+        /// The parallel line `side` pixels across, nil off the capture. Its steps line up with this one's.
+        func beside(_ side: Int) -> Line? {
+            let bx = x + abs(dy) * side, by = y + abs(dx) * side
+            return bx >= 0 && bx < map.width && by >= 0 && by < map.height ? Line(map, x: bx, y: by, dx: dx, dy: dy) : nil
+        }
+
         func across(_ step: Int, _ side: Int) -> Color? {
             let px = x + dx * step + abs(dy) * side, py = y + dy * step + abs(dx) * side
             return px >= 0 && px < map.width && py >= 0 && py < map.height ? map.color(px, py) : nil
@@ -180,6 +190,7 @@ package final class ColorMap {
         let reach = min(line.reach, limit)
         var reading = self.reading(on: line, at: 0, floor: -line.behind)
         var step = 0
+        var areaStart = 0       // where the area being scanned begins: the start, or past the last skipped edge
         var skipped = 0
 
         while true {
@@ -237,7 +248,13 @@ package final class ColorMap {
                 step = edge
                 continue
             }
-            edge = settled(edge, before: before, on: line)
+            if softened == false, let start = borderReached(at: edge, floor: areaStart, limit: reach, on: line) {
+                // The scan came up to a bordered object through its shadow, and broke beside the
+                // border, not on it. The edge is where the border begins.
+                (edge, before) = (start, SIMD3<Float>(line.color(start - 1)))
+            } else {
+                edge = settled(edge, before: before, on: line)
+            }
 
             if skipped == skip {
                 return Stop(steps: edge, border: borderWidth(at: edge, before: before, on: line))
@@ -260,6 +277,7 @@ package final class ColorMap {
             }
             step = start + Tune.settleCount - 1
             guard step <= reach else { return nil }
+            areaStart = start
             reading = self.reading(on: line, at: step, floor: start)
         }
     }
@@ -370,28 +388,208 @@ package final class ColorMap {
     /// The width in pixels of a 1px border that starts at `edge`, 0 if what starts there isn't one:
     /// a line of one color no wider than a point, with a real edge on its far side.
     private func borderWidth(at edge: Int, before: SIMD3<Float>, on line: Line) -> Int {
+        let here = borderLine(at: edge, before: before, on: line)
+        guard here.width > 0 else { return 0 }
+        if proven(here, at: edge, before: before, on: line) { return here.width }
+        // A line of one color, with nothing behind it here to tell it from a shadow: the shadow
+        // starts at about its color. Follow it along the side of its box to where the shadow is
+        // lighter or darker (it is uneven near the corners) and gives the line away.
+        let reach = Tune.followReach * max(Int(scale.rounded()), 1)
+        for direction in [-1, 1] {
+            for side in 1...reach {
+                guard let beside = line.beside(direction * side),
+                      sameLine(beside, as: line, from: edge, width: here.width, neighbor: edge - 1) else { break }
+                let there = borderLine(at: edge, before: before, on: beside)
+                if there.width == here.width, proven(there, at: edge, before: before, on: beside) { return here.width }
+            }
+        }
+        return 0
+    }
+
+    /// What shows a line to be one of its own, and not the first pixels of what fades behind it.
+    private enum Proof {
+        /// The color behind it settles, or turns back on a channel: no shadow does that.
+        case shape
+        /// It is exactly one color for a point, and what follows starts at its steepest.
+        case exactColor
+    }
+
+    /// Whether what `borderLine` found at `edge` holds. A proof by exact color can be faked on one
+    /// row of pixels by the capture's dither, so the rows on both sides have to show it too.
+    private func proven(_ found: (width: Int, proof: Proof?), at edge: Int, before: SIMD3<Float>, on line: Line) -> Bool {
+        guard let proof = found.proof else { return false }
+        if proof == .shape { return true }
+        for side in [-1, 1] {
+            guard let beside = line.beside(side) else { continue }
+            let there = borderLine(at: edge, before: before, on: beside)
+            if there.width != found.width || there.proof == nil { return false }
+        }
+        return true
+    }
+
+    /// Whether `other`, a parallel line, crosses the same line: the same `width` pixels from `start`,
+    /// and about the same color at `neighbor`, the pixel beside the line on the side of the box it belongs to.
+    private func sameLine(_ other: Line, as line: Line, from start: Int, width: Int, neighbor: Int) -> Bool {
+        for step in start..<(start + width) {
+            guard let theirs = other.at(step), let ours = line.at(step), Self.change(theirs, ours) <= 1 else { return false }
+        }
+        if let theirs = other.at(neighbor), let ours = line.at(neighbor), Self.change(theirs, ours) > Tune.borderSame { return false }
+        return true
+    }
+
+    /// The line that starts at `edge`: its width in pixels (0 if nothing there is as thin as a
+    /// border) and what proves it a border. No proof with a width: a line of exactly one color
+    /// that could as well be where a shadow starts.
+    private func borderLine(at edge: Int, before: SIMD3<Float>, on line: Line) -> (width: Int, proof: Proof?) {
         let widest = max(Int(scale.rounded()), 1)
-        guard let first = line.at(edge) else { return 0 }
+        let none: (width: Int, proof: Proof?) = (0, nil)
+        guard let first = line.at(edge) else { return none }
+
+        // Exactly one color (a level apart at most) for up to a point: such a line takes less to
+        // stand out, and can be followed along its box when nothing here proves it
+        var exact = 1
+        while exact <= widest, let next = line.at(edge + exact), Self.change(next, first) <= 1 { exact += 1 }
+        if exact > widest {
+            // More than a point of it: an area. Unless the pixel after its first point is another
+            // color, however slightly: a line a shadow starts from at about its own color
+            return widest > 1 && line.color(edge + widest) != first ? (widest, nil) : none
+        }
+        if exact > 1 {
+            guard let far = line.at(edge + exact) else { return none }
+            let last = line.color(edge + exact - 1), onward = line.at(edge + exact + 1)
+            let jump = min(Self.change(far, first), Self.change(far, last))
+            if jump >= Tune.borderFaint, let proof = Self.standsApart(last, from: far, then: onward, oneColor: true) {
+                return (exact, jump >= Tune.borderEdge ? proof : .exactColor)
+            }
+            if let onward, Self.turnsBack(last, far, onward) { return (exact, .exactColor) }
+            return (exact, nil)
+        }
+
+        // Any other line: its pixels within `borderSame`, a clear change behind it
         var width = 1
         var last = first
         while let next = line.at(edge + width), Self.change(next, first) <= Tune.borderSame {
             width += 1
             last = next
-            if width > widest { return 0 }      // wider than a point: an area, not a 1px border
+            if width > widest { return none }      // wider than a point: an area, not a 1px border
         }
         guard let far = line.at(edge + width),
-              Self.change(far, first) >= Tune.borderEdge, Self.change(far, last) >= Tune.borderEdge else { return 0 }
-        // The far side settles. A tight shadow's first pixel also stands apart from the next,
-        // but the shadow goes on fading
-        if let onward = line.at(edge + width + 1), Self.change(onward, far) * 2 >= Self.change(far, last) { return 0 }
+              Self.change(far, first) >= Tune.borderEdge, Self.change(far, last) >= Tune.borderEdge,
+              let proof = Self.standsApart(last, from: far, then: line.at(edge + width + 1), oneColor: false) else { return none }
         if width == 1 {
             // One pixel between two colors is anti-aliasing unless it turns back on some channel
             let into = SIMD3<Float>(first) - before, out = SIMD3<Float>(far &- first)
             var turnsBack = false
             for c in 0..<3 where abs(into[c]) >= 2 && abs(out[c]) >= 2 && into[c] * out[c] < 0 { turnsBack = true }
-            if !turnsBack { return 0 }
+            if !turnsBack { return none }
         }
-        return width
+        return (width, proof)
+    }
+
+    /// Whether a line is one of its own, or just the first pixels of what fades behind it.
+    /// `line` is its pixel next to `far`, the first pixel behind it; `onward` comes after `far`.
+    ///
+    /// Behind a border the color usually settles. Under a card's shadow it goes on changing, as it
+    /// does where a shadow alone leaves a card. But a shadow leaves smoothly: it gets steeper little
+    /// by little, and none of its channels turns back. So a line is a border if a channel turns
+    /// back behind it, or if it is exactly one color for a point and what follows starts at its steepest.
+    private static func standsApart(_ line: Color, from far: Color, then onward: Color?, oneColor: Bool) -> Proof? {
+        guard let onward else { return .shape }
+        let jump = change(far, line), next = change(onward, far)
+        if next * 2 < jump || turnsBack(line, far, onward) { return .shape }      // it settles, or turns back
+        return oneColor && next <= jump ? .exactColor : nil
+    }
+
+    /// Whether some channel goes one way from `a` to `b` and the other from `b` to `c`, by 2 levels or more each.
+    private static func turnsBack(_ a: Color, _ b: Color, _ c: Color) -> Bool {
+        for channel in 0..<3 {
+            let into = b[channel] - a[channel], out = c[channel] - b[channel]
+            if abs(into) >= 2, abs(out) >= 2, (into > 0) != (out > 0) { return true }
+        }
+        return false
+    }
+
+    /// The width of a 1px border that ends right before `object`, the first pixel of what it
+    /// surrounds, seen from outside: pixels of exactly one color, a point wide, that stand apart
+    /// from what the scan came through (see `standsApart`). 0 if there is none.
+    private func borderBehind(_ object: Int, floor: Int, on line: Line) -> Int {
+        let widest = max(Int(scale.rounded()), 1)
+        guard widest > 1, object - 2 > floor, let inside = line.at(object) else { return 0 }
+        let last = line.color(object - 1)       // the border's pixel next to the object
+        var width = 1
+        while object - 1 - width > floor, Self.change(line.color(object - 1 - width), last) <= 1 {
+            width += 1
+            if width > widest { return 0 }
+        }
+        guard width > 1, object - 1 - width >= floor else { return 0 }
+        let first = line.color(object - width), far = line.color(object - 1 - width)
+        guard Self.change(inside, first) >= Tune.borderEdge, Self.change(inside, last) >= Tune.borderEdge else { return 0 }
+        let onward = object - 2 - width >= floor ? line.color(object - 2 - width) : nil
+        if min(Self.change(far, first), Self.change(far, last)) >= Tune.borderFaint {
+            return Self.standsApart(first, from: far, then: onward, oneColor: true) != nil ? width : 0
+        }
+        if let onward, Self.turnsBack(first, far, onward) { return width }
+        return 0
+    }
+
+    /// `borderBehind` where it holds: on this row and the ones beside it (a dithered gradient can
+    /// end in two pixels that look like a line on one row), or failing that further along the
+    /// line, as `borderWidth` follows it.
+    private func provenBorderBehind(_ object: Int, floor: Int, on line: Line) -> Int {
+        func holds(_ width: Int, on line: Line) -> Bool {
+            for side in [-1, 1] {
+                guard let beside = line.beside(side) else { continue }
+                if borderBehind(object, floor: floor, on: beside) != width { return false }
+            }
+            return true
+        }
+        let width = borderBehind(object, floor: floor, on: line)
+        if width > 0 { return holds(width, on: line) ? width : 0 }
+
+        // A point of one color before the object, and another color before that, however slightly
+        let widest = max(Int(scale.rounded()), 1)
+        guard widest > 1, object - widest - 1 >= floor, let inside = line.at(object) else { return 0 }
+        let last = line.color(object - 1)
+        for back in 2...widest where Self.change(line.color(object - back), last) > 1 { return 0 }
+        guard Self.change(inside, last) >= Tune.borderEdge, line.color(object - widest - 1) != line.color(object - widest) else { return 0 }
+        let reach = Tune.followReach * widest
+        for direction in [-1, 1] {
+            for side in 1...reach {
+                guard let beside = line.beside(direction * side),
+                      sameLine(beside, as: line, from: object - widest, width: widest, neighbor: object) else { break }
+                if borderBehind(object, floor: floor, on: beside) == widest, holds(widest, on: beside) { return widest }
+            }
+        }
+        return 0
+    }
+
+    /// Where the 1px border the scan has come up to begins, when the break at `edge` isn't on it.
+    /// A shadow under a border steepens toward it, so the trend breaks a pixel or two early, or it
+    /// runs over the border and breaks at the object. Nil when there is no such border, or the
+    /// break is already where it begins.
+    private func borderReached(at edge: Int, floor: Int, limit: Int, on line: Line) -> Int? {
+        let widest = max(Int(scale.rounded()), 1)
+        guard widest > 1, edge - 1 >= floor else { return nil }
+        // How far the ramp that broke here runs on: every pixel keeps moving the same way
+        let first = line.color(edge) &- line.color(edge - 1)
+        var channel = 0
+        for c in 1..<3 where abs(first[c]) > abs(first[channel]) { channel = c }
+        let direction: Int32 = first[channel] > 0 ? 1 : -1
+        var rampEnd = edge
+        while rampEnd < min(edge + Tune.rampReach, limit),
+              (line.color(rampEnd + 1)[channel] - line.color(rampEnd)[channel]) * direction >= 1 { rampEnd += 1 }
+
+        var object = edge
+        while object <= min(rampEnd + 1 + widest, line.reach) {
+            let width = provenBorderBehind(object, floor: floor, on: line)
+            let start = object - width
+            // Behind the break or under it: the scan ran over the border. Ahead: only at the ramp's end
+            if width > 0, start <= rampEnd + 1, start <= limit {
+                return start == edge ? nil : start
+            }
+            object += 1
+        }
+        return nil
     }
 
     // MARK: - Hover: four directions from the cursor

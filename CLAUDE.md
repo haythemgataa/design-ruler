@@ -304,6 +304,29 @@ counts (`corrections` preference, shown as "Count 1px Borders": Smart / Always /
 
 A counted border gets the green tick (`EdgeHit.borderAbsorbed`).
 
+**A border under a shadow.** A card with a 1px border and a shadow, the web's usual card, has no
+settled color behind its border: the shadow starts at about the border's color and goes on fading,
+as it does where a shadow alone leaves a card. Three things tell the two apart:
+- **Exactly one color.** The line's pixels are a level apart at most for a point, and what follows
+  isn't a shadow leaving smoothly: a channel turns back behind the line, or the fade starts at its
+  steepest (a shadow steepens little by little). Such a line stands out at 3 levels, or at 2 when
+  a channel turns back.
+- **Three rows.** The capture's dither can fake that on one row of pixels, so the rows on both
+  sides have to show the same line (`proven`).
+- **Along the line.** Where nothing behind the line tells (it blends into the shadow), the scan
+  follows it along the side of its box, up to 256 points, to where the shadow is lighter (near a
+  corner) and gives it away. The reading is then the same anywhere inside the card.
+
+Coming from outside, through the shadow, the trend breaks a pixel or two before the border, or
+runs over it and breaks at the card. `borderReached` looks for the same kind of line just before
+the card and puts the edge where it begins, so a gap reads card to card and a drag snaps to the
+border box.
+
+Limits: this takes two pixels a point and pixels the capture hasn't dithered. At 1x, or in what an
+AppKit view draws itself on a wide-gamut display, a border against its own shadow may not count
+(1 short per border) and a gap beside it can read a point or two off. A shadow with no blur
+(`0 1px 0`) is a line, and counts as one.
+
 ### Retina Scale Factor
 ```swift
 let scale = CGFloat(pixelWidth) / screenFrame.width  // 2.0 on Retina
@@ -350,7 +373,7 @@ middle of that pixel and steps from pixel to pixel; at 1x it stays on the cursor
 
 ### Tests
 `swift test --package-path Core` (CI runs it). `Tests/GraticuleCoreTests/Support/Scenes.swift`
-describes four scenes (flat cards, borders, gradients, shadows) with the reading every hover and drag
+describes five scenes (flat cards, borders, gradients, shadows, bordered cards with shadows) with the reading every hover and drag
 should give in each mode. Each scene is read drawn in code at 2x and 1x, dithered in code, and from
 two captures of a MacBook Pro's display (`Fixtures/`: the scene in a web view, and drawn by an AppKit
 view, which that display's capture dithers), at a spread of cursor positions around each case.
@@ -358,6 +381,12 @@ view, which that display's capture dithers), at a spread of cursor positions aro
 - `Reports/` holds three tests that only write a table when their environment variable is set:
   readings (`READINGS=file`), arrow-key sequences (`SKIPS=file`), speed (`SPEED=1`, use `-c release`).
 - A new detection rule gets a case in `Scenes.swift` first.
+- A scene or a case says what it needs from the image (`needs`: two pixels a point, undithered
+  pixels) and is left out where the image doesn't have it. `raised` (borders under shadows) needs both.
+- Real pages differ from the scenes in ways that matter: the border-under-a-shadow rules came from
+  reading twelve common shadow recipes (Tailwind, Bootstrap) in a web view against the sizes the
+  DOM gives. Check a rule about borders or shadows that way too, on both a P3 and an sRGB display:
+  their captures hold different numbers for the same colors.
 
 ---
 
@@ -1189,6 +1218,19 @@ Bugs encountered and fixed — avoid re-introducing these:
   mouse-move handler returns before the crosshair, and the selections' outlines in the lens stayed
   where the lens had been. Every path of a mouse move has to update what shows in the lens.
 
+- **Asking the color behind a border to settle**: a tight shadow's first pixel stands apart from
+  the next like a border does, so the scan only called a line a border when the color behind it
+  settled. Behind the border of a card that also has a shadow it never does: under Smart and Always
+  a 320 × 124 card read 318 × 123 (no border counted where the shadow follows it), and a gap
+  beside it read up to 4 points off, in every browser. 0.2.3 had those borders right (and counted
+  bare shadows as borders). A border is told from a shadow by being exactly one color for a point
+  with a break behind it, on three rows of pixels, or further along the line (section 6).
+
+- **Treating a 1px border's proof as a matter of one row**: the same border reads differently a
+  few points away, where the shadow behind it is lighter or darker (near a corner, or on the side
+  the shadow is offset from), so a card read 120 in its middle and 118 near its corners. Whether
+  a line is a border is a property of the line: follow it along its box before giving up.
+
 - **A snap that ignores Count 1px Borders**: the drag snap always took the outer box, so a field
   80 × 32 inside a 1px border read 80 × 32 hovered and 82 × 34 dragged under Smart. The snap applies
   the mode as a hover does (`ColorMap.snap`).
@@ -1335,6 +1377,9 @@ Bugs encountered and fixed — avoid re-introducing these:
   button reads its full size, the gap between two shadowed cards reads card to card
 - [ ] A solid shape in a native (AppKit-drawn) window reads its full size on a MacBook's own display
 - [ ] Always: no green tick on a pill's rounded end or on a shadow; a hairline border adds half a point
+- [ ] A card with a 1px border and a shadow (most cards on the web) reads its full size under Smart
+  and Always and its inside under Never, the same in its middle and near its corners; the gap
+  between two such cards reads card to card; a drag around one reads what a hover inside reads
 - [ ] Dragging around a shadowed card or a window snaps to it, not to its shadow
 - [ ] Hover selection shows pointing hand, click removes
 - [ ] Count 1px Borders preference works: Smart / Always / Never (values smart, include, none)

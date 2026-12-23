@@ -121,6 +121,7 @@ struct Scene {
     var boxes: [Box]
     var probes: [Probe]
     var drags: [Drag] = []
+    var needs: [Needs] = []     // what every case in it needs from the image
 
     // MARK: - Drawn in code
 

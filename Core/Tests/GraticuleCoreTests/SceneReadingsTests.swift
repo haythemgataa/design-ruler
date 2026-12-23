@@ -9,6 +9,8 @@ final class SceneReadingsTests: XCTestCase {
     /// every half point up to that far around it, where the reading has to stay the same.
     private func check(_ scene: Scene, _ image: CGImage, scale: Int = 2, source: String, dithered: Bool = false,
                        spread: CGFloat = 0, file: StaticString = #filePath, line: UInt = #line) {
+        if scene.needs.contains(.cleanPixels) && dithered { return }
+        if scene.needs.contains(.retina) && scale < 2 { return }
         let offsets = stride(from: -spread, through: spread, by: 0.5).map { CGFloat($0) }
         for mode in Borders.allCases {
             let shot = Screenshot(image, scale: scale, borders: mode)
