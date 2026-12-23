@@ -28,7 +28,7 @@ struct GeneralSettingsView: View {
         SettingsPane {
             // --- App ---
             Section {
-                PaneHeader(icon: "GraticuleIconSmall", description: "Version \(AppBuild.version) (\(AppBuild.build))") {
+                PaneHeader(icon: AssetIcon("GraticuleIconSmall", size: 32), description: "Version \(AppBuild.version) (\(AppBuild.build))") {
                     HStack(spacing: 8) {
                         Text("Graticule")
                         if AppBuild.isBeta {
@@ -126,7 +126,7 @@ struct MeasureSettingsView: View {
     var body: some View {
         SettingsPane {
             Section {
-                PaneHeader(icon: Command.measure.icon,
+                PaneHeader(icon: CommandGlyph(.measure, size: 32),
                            description: "Point at anything on screen to see its width and height. Edges are "
                                + "detected from the pixels around the cursor.") {
                     Text(Command.measure.title)
@@ -166,7 +166,7 @@ struct AlignmentSettingsView: View {
     var body: some View {
         SettingsPane {
             Section {
-                PaneHeader(icon: Command.alignmentGuides.icon,
+                PaneHeader(icon: CommandGlyph(.alignmentGuides, size: 32),
                            description: "Place vertical and horizontal lines across the screen to check "
                                + "that elements line up.") {
                     Text(Command.alignmentGuides.title)

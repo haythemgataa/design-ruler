@@ -7,6 +7,7 @@ import QuartzCore
 /// Cursor management via CursorManager (resize ↔ pointingHand).
 package final class AlignmentGuidesWindow: OverlayWindow {
     private var guideLineManager: GuideLineManager!
+    private var guidelineView: NSView!
 
     /// Read from the manager rather than mirrored, so it can't disagree with the preview line
     /// (a session may start horizontal).
@@ -58,6 +59,7 @@ package final class AlignmentGuidesWindow: OverlayWindow {
         let guidelineView = NSView(frame: NSRect(origin: .zero, size: size))
         guidelineView.wantsLayer = true
         containerView.addSubview(guidelineView)
+        self.guidelineView = guidelineView
 
         let scale = backingScaleFactor
         self.guideLineManager = GuideLineManager(
@@ -114,8 +116,6 @@ package final class AlignmentGuidesWindow: OverlayWindow {
 
     // MARK: - Overridable Hooks
 
-    override package var launchWaveStyle: LaunchWave.Style { .lines }
-
     override package func handleActivation() {
         onActivate?(self)
     }
@@ -129,6 +129,17 @@ package final class AlignmentGuidesWindow: OverlayWindow {
         let resizeCursor: NSCursor = cursorDirection == .vertical ? .resizeLeftRight : .resizeUpDown
         CursorManager.shared.showResize(resizeCursor)
         hintBarEntrance()
+
+        guard let layer = guidelineView.layer else { return }
+        let cursor = lastCursorPosition, style = guideLineManager.currentStyleValue
+        let launch = SnapLaunch(
+            cursor: cursor, scale: backingScaleFactor, direction: cursorDirection,
+            color: style.useDifferenceBlend ? nil : style.color,
+            room: cursorDirection == .vertical ? (cursor.y, screenBounds.height - cursor.y) : (cursor.x, screenBounds.width - cursor.x)
+        )
+        launch.onReveal = { [weak self] _ in self?.guideLineManager.showPillAfterLaunch() }
+        launch.onFinish = { [weak self] in self?.guideLineManager.showLineAfterLaunch() }
+        if startLaunch(launch, in: layer) { guideLineManager.holdForLaunch() }
     }
 
     override package func handleMouseMoved(to windowPoint: NSPoint) {
@@ -149,7 +160,7 @@ package final class AlignmentGuidesWindow: OverlayWindow {
             }
         }
 
-        updateGuidesZoomPillPosition()
+        zoomPill?.move(zoomPillPosition)
     }
 
     override package func handleKeyDown(with event: NSEvent) {
@@ -166,83 +177,17 @@ package final class AlignmentGuidesWindow: OverlayWindow {
 
     // MARK: - Zoom Fallback Pill
 
-    private var zoomPillBg: CAShapeLayer?
-    private var zoomPillText: CATextLayer?
-    private var zoomPillWorkItem: DispatchWorkItem?
-    private var zoomPillSize: CGSize = .zero
+    private var zoomPill: ZoomPill?
 
     override package func showZoomFallbackPill(level: ZoomLevel) {
-        zoomPillWorkItem?.cancel()
-        removeZoomPill()
-
-        let text: String
-        switch level {
-        case .one:  text = "x1"
-        case .two:  text = "x2"
-        case .four: text = "x4"
-        }
-
-        guard let container = contentView, let parentLayer = container.layer else { return }
-        let scale = backingScaleFactor
-
-        let textAttr = NSAttributedString(string: text, attributes: [
-            .font: PillRenderer.makeDesignFont(size: 12),
-            .foregroundColor: NSColor.white,
-            .kern: DesignTokens.Pill.kerning,
-        ])
-        let textSize = textAttr.size()
-        let padding: CGFloat = 16
-        let pillW = ceil(textSize.width) + padding
-        let pillH = DesignTokens.Pill.height
-        zoomPillSize = CGSize(width: pillW, height: pillH)
-
-        // Position to the right of cursor
-        let cursor = lastCursorPosition
-        let pos = guidesZoomPillPosition(cursor: cursor, pillW: pillW, pillH: pillH)
-
-        let bg = CAShapeLayer()
-        bg.fillColor = DesignTokens.Pill.backgroundColor
-        bg.strokeColor = nil
-        bg.frame = CGRect(origin: pos, size: CGSize(width: pillW, height: pillH))
-        bg.path = PillRenderer.squirclePath(
-            rect: CGRect(origin: .zero, size: CGSize(width: pillW, height: pillH)),
-            radius: DesignTokens.Pill.cornerRadius
-        )
-        bg.shadowColor = DesignTokens.Shadow.color
-        bg.shadowOffset = DesignTokens.Shadow.offset
-        bg.shadowRadius = DesignTokens.Shadow.radius
-        bg.shadowOpacity = DesignTokens.Shadow.opacity
-        bg.contentsScale = scale
-        bg.opacity = 0
-        parentLayer.addSublayer(bg)
-
-        let tl = CATextLayer()
-        tl.contentsScale = scale
-        tl.truncationMode = .none
-        tl.isWrapped = false
-        tl.alignmentMode = .center
-        tl.string = textAttr
-        let textY = round(pos.y + (pillH - ceil(textSize.height)) / 2)
-        tl.frame = CGRect(x: pos.x, y: textY, width: pillW, height: ceil(textSize.height))
-        tl.opacity = 0
-        parentLayer.addSublayer(tl)
-
-        self.zoomPillBg = bg
-        self.zoomPillText = tl
-
-        CATransaction.animated(duration: DesignTokens.Animation.fast) {
-            bg.opacity = 1
-            tl.opacity = 1
-        }
-
-        let removeItem = DispatchWorkItem { [weak self] in
-            self?.fadeAndRemoveZoomPill()
-        }
-        zoomPillWorkItem = removeItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: removeItem)
+        guard let parentLayer = contentView?.layer else { return }
+        zoomPill?.remove()
+        zoomPill = ZoomPill(level: level, parentLayer: parentLayer, scale: backingScaleFactor, position: zoomPillPosition)
     }
 
-    private func guidesZoomPillPosition(cursor: NSPoint, pillW: CGFloat, pillH: CGFloat) -> CGPoint {
+    /// Beside the position pill, on the side away from the line.
+    private func zoomPillPosition(size: CGSize) -> CGPoint {
+        let cursor = lastCursorPosition
         let gap: CGFloat = 6
         let vw = frame.width
 
@@ -250,59 +195,30 @@ package final class AlignmentGuidesWindow: OverlayWindow {
             // Vertical line: guide pill is to the right of line at cursor.x + 8, 60pt wide
             let guidePillEnd = cursor.x + 8 + 60
             let guidePillStart = cursor.x - 8 - 60
-            let py = round(cursor.y - 12 - pillH)
+            let py = round(cursor.y - 12 - size.height)
 
             var px = round(guidePillEnd + gap)
-            if px + pillW > vw - 6 {
-                px = round(guidePillStart - gap - pillW)
+            if px + size.width > vw - 6 {
+                px = round(guidePillStart - gap - size.width)
             }
             if px < 6 { px = round(guidePillEnd + gap) }
             return CGPoint(x: px, y: py)
         } else {
             // Horizontal line: guide pill is above the line at cursor.x + 12, 60pt wide
             let guidePillEnd = cursor.x + 12 + 60
-            let py = round(cursor.y - 12 - pillH)
+            let py = round(cursor.y - 12 - size.height)
 
             var px = round(guidePillEnd + gap)
-            if px + pillW > vw - 6 {
-                px = round(cursor.x - 12 - 60 - gap - pillW)
+            if px + size.width > vw - 6 {
+                px = round(cursor.x - 12 - 60 - gap - size.width)
             }
             if px < 6 { px = round(guidePillEnd + gap) }
             return CGPoint(x: px, y: py)
         }
     }
 
-    private func updateGuidesZoomPillPosition() {
-        guard let bg = zoomPillBg, let tl = zoomPillText else { return }
-        let pillW = zoomPillSize.width
-        let pillH = zoomPillSize.height
-        let pos = guidesZoomPillPosition(cursor: lastCursorPosition, pillW: pillW, pillH: pillH)
-        CATransaction.instant {
-            bg.frame = CGRect(origin: pos, size: CGSize(width: pillW, height: pillH))
-            let textH = tl.frame.height
-            tl.frame = CGRect(x: pos.x, y: round(pos.y + (pillH - textH) / 2), width: pillW, height: textH)
-        }
-    }
-
-    private func fadeAndRemoveZoomPill() {
-        guard let bg = zoomPillBg, let tl = zoomPillText else { return }
-        CATransaction.animated(duration: DesignTokens.Animation.fast) {
-            bg.opacity = 0
-            tl.opacity = 0
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + DesignTokens.Animation.fast) { [weak self] in
-            self?.removeZoomPill()
-        }
-    }
-
-    private func removeZoomPill() {
-        zoomPillBg?.removeFromSuperlayer()
-        zoomPillText?.removeFromSuperlayer()
-        zoomPillBg = nil
-        zoomPillText = nil
-    }
-
     override package func deactivate() {
+        finishLaunch()
         guideLineManager.hidePreview()
         if guideLineManager.hasHoveredLine {
             guideLineManager.updateHover(at: NSPoint(x: -100, y: -100))
@@ -338,11 +254,12 @@ package final class AlignmentGuidesWindow: OverlayWindow {
 
     override package func mouseDown(with event: NSEvent) {
         onActivity?()
+        finishLaunch()
         let windowPoint = event.locationInWindow
 
         // Hover-first conflict resolution: if hovering a line, remove it instead of placing
         if let hoveredLine = guideLineManager.hoveredLine {
-            guideLineManager.removeLine(hoveredLine)
+            guideLineManager.removeLine(hoveredLine, windowPoint: windowPoint)
             guideLineManager.resetRemoveMode()
             let cp = capturePoint(from: windowPoint)
             guideLineManager.updatePreview(capturePoint: cp, windowPoint: windowPoint)
@@ -350,7 +267,7 @@ package final class AlignmentGuidesWindow: OverlayWindow {
             return
         }
 
-        guideLineManager.placeGuide()
+        guideLineManager.placeGuide(windowPoint: windowPoint)
     }
 
     override package func keyUp(with event: NSEvent) {

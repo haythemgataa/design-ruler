@@ -85,8 +85,10 @@ open class AlignmentGuidesCoordinator: OverlayCoordinator {
     }
 
     override open func activateWindow(_ window: NSWindow) {
+        // Not again for the window already active (see MeasureCoordinator)
+        let isAlreadyActive = window === activeWindow
         super.activateWindow(window)
-        guard let guidesWindow = window as? AlignmentGuidesWindow else { return }
+        guard !isAlreadyActive, let guidesWindow = window as? AlignmentGuidesWindow else { return }
         guidesWindow.activate(
             firstMoveAlreadyReceived: firstMoveReceived,
             currentStyle: currentStyle,

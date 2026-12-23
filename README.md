@@ -64,9 +64,9 @@ Place horizontal and vertical guide lines anywhere on screen to check element al
 - **Fullscreen overlay** — click anywhere to place a guide line
 - **Tab** toggles between vertical and horizontal guide orientation
 - **Spacebar** cycles through 5 color presets: dynamic, red, green, orange, blue
-- **Color circle indicator** shows the current color and fades after ~1 second
+- **Color ring** around the cursor shows the current color and fades after ~1 second
 - **Hover a placed line** to enter remove mode — it turns red and dashed with a "Remove" pill
-- **Click a hovered line** to remove it (shrink-to-point animation)
+- **Click a hovered line** to remove it
 - **Position pill** on the line you're placing shows its exact X or Y coordinate
 - **Zoom-aware** — guide lines are stored in capture space, so they stay pinned to the same pixels at 2x and 4x
 

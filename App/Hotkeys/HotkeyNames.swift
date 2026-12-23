@@ -17,14 +17,6 @@ enum Command: CaseIterable {
         }
     }
 
-    /// Image set in Assets.xcassets, with a dark variant
-    var icon: String {
-        switch self {
-        case .measure: "MeasureIcon"
-        case .alignmentGuides: "AlignmentGuidesIcon"
-        }
-    }
-
     var shortcutName: KeyboardShortcuts.Name {
         switch self {
         case .measure: .measure

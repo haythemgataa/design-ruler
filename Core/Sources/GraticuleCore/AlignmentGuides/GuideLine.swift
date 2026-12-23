@@ -94,14 +94,19 @@ package final class GuideLine {
     }
 
     /// Build a full-screen line path at the given window-space position.
-    private func makeLinePath(direction dir: Direction, renderPos: CGFloat, screenSize: CGSize) -> CGMutablePath {
+    private func makeLinePath(direction dir: Direction, renderPos: CGFloat, screenSize: CGSize) -> CGPath {
+        let length = dir == .vertical ? screenSize.height : screenSize.width
+        return makeSegments([(0, length)], direction: dir, renderPos: renderPos)
+    }
+
+    /// Pieces of the line, each from one coordinate along it to another (window-space).
+    private func makeSegments(_ segments: [(from: CGFloat, to: CGFloat)], direction dir: Direction, renderPos: CGFloat) -> CGPath {
         let path = CGMutablePath()
-        if dir == .vertical {
-            path.move(to: CGPoint(x: renderPos, y: 0))
-            path.addLine(to: CGPoint(x: renderPos, y: screenSize.height))
-        } else {
-            path.move(to: CGPoint(x: 0, y: renderPos))
-            path.addLine(to: CGPoint(x: screenSize.width, y: renderPos))
+        for (from, to) in segments {
+            for (i, along) in [from, to].enumerated() {
+                let point = dir == .vertical ? CGPoint(x: renderPos, y: along) : CGPoint(x: along, y: renderPos)
+                if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
+            }
         }
         return path
     }
@@ -114,7 +119,7 @@ package final class GuideLine {
 
         // Line update — always instant
         CATransaction.instant {
-            lineLayer.path = makeLinePath(direction: direction, renderPos: renderPos, screenSize: screenSize)
+            lineLayer.setPath(makeLinePath(direction: direction, renderPos: renderPos, screenSize: screenSize))
 
             lineLayer.strokeColor = style.color
             if style.useDifferenceBlend {
@@ -134,7 +139,7 @@ package final class GuideLine {
     package func updateRenderPosition(zoomState: ZoomState, screenSize: CGSize) {
         let renderPos = renderPosition(direction: direction, zoomState: zoomState)
         CATransaction.instant {
-            lineLayer.path = makeLinePath(direction: direction, renderPos: renderPos, screenSize: screenSize)
+            lineLayer.setPath(makeLinePath(direction: direction, renderPos: renderPos, screenSize: screenSize))
         }
     }
 
@@ -237,24 +242,6 @@ package final class GuideLine {
         }
     }
 
-    /// Set opacity on all layers (for fade in/out).
-    package func setOpacity(_ opacity: Float, animated: Bool) {
-        let body = {
-            self.lineLayer.opacity = opacity
-            // Only touch pill layers for preview lines; placed lines keep pills hidden
-            if self.isPreview {
-                self.pill.bgLayer.opacity = opacity
-                self.pill.labelLayer.opacity = opacity
-                self.pill.valueLayer.opacity = opacity
-            }
-        }
-        if animated {
-            CATransaction.animated(duration: DesignTokens.Animation.fast, body)
-        } else {
-            CATransaction.instant(body)
-        }
-    }
-
     /// Set hover state: red + dashed line visual on placed lines.
     package func setHovered(_ isHovered: Bool, cursorPosition: CGPoint) {
         CATransaction.instant {
@@ -274,6 +261,13 @@ package final class GuideLine {
         }
     }
 
+    /// Fade the pill in (the end of the launch animation).
+    package func fadeInPill() {
+        CATransaction.animated(duration: DesignTokens.Animation.fast) {
+            for layer in pill.allLayers { layer.opacity = 1 }
+        }
+    }
+
     /// Hide pill layers instantly (used when color indicator is visible).
     package func hidePill() {
         CATransaction.instant {
@@ -290,44 +284,25 @@ package final class GuideLine {
         }
     }
 
-    /// Shrink line toward click point with path animation, then call completion.
-    /// Both clickPoint and renderPos are in window-space for visual rendering.
-    package func shrinkToPoint(_ clickPoint: CGPoint, renderPos: CGFloat, screenSize: CGSize, completion: @escaping () -> Void) {
-        // Create end path: both endpoints converge to click point along the line
-        let endPath = CGMutablePath()
-        if direction == .vertical {
-            endPath.move(to: CGPoint(x: renderPos, y: clickPoint.y))
-            endPath.addLine(to: CGPoint(x: renderPos, y: clickPoint.y))
-        } else {
-            endPath.move(to: CGPoint(x: clickPoint.x, y: renderPos))
-            endPath.addLine(to: CGPoint(x: clickPoint.x, y: renderPos))
-        }
-
-        CATransaction.begin()
-        CATransaction.setCompletionBlock(completion)
-
-        let pathAnim = CABasicAnimation(keyPath: "path")
-        pathAnim.fromValue = lineLayer.path
-        pathAnim.toValue = endPath
-        pathAnim.duration = DesignTokens.Animation.standard
-        pathAnim.timingFunction = CAMediaTimingFunction(name: .easeIn)
-        pathAnim.fillMode = .forwards
-        pathAnim.isRemovedOnCompletion = false
-        lineLayer.add(pathAnim, forKey: "shrink")
-
-        CATransaction.commit()
+    /// Grow the line out of the click that placed it, to both edges of the screen.
+    /// `along` is the click's window-space coordinate along the line.
+    package func drawOut(from along: CGFloat, zoomState: ZoomState, screenSize: CGSize) {
+        let renderPos = renderPosition(direction: direction, zoomState: zoomState)
+        lineLayer.setPath(makeSegments([(along, along)], direction: direction, renderPos: renderPos))
+        lineLayer.setPath(makeLinePath(direction: direction, renderPos: renderPos, screenSize: screenSize),
+                          duration: DesignTokens.Animation.guideDraw)
     }
 
-    /// Remove all sublayers from parent.
-    package func remove(animated: Bool) {
-        if animated {
-            setOpacity(0, animated: true)
-            DispatchQueue.main.asyncAfter(deadline: .now() + DesignTokens.Animation.fast) { [weak self] in
-                self?.removeLayers()
-            }
-        } else {
-            removeLayers()
-        }
+    /// Open the line at the click that removed it, run both halves off the screen, then remove it.
+    package func part(at along: CGFloat, zoomState: ZoomState, screenSize: CGSize) {
+        let renderPos = renderPosition(direction: direction, zoomState: zoomState)
+        let length = direction == .vertical ? screenSize.height : screenSize.width
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { self.removeLayers() }  // keeps the line alive until it's gone
+        lineLayer.setPath(makeSegments([(0, along), (along, length)], direction: direction, renderPos: renderPos))
+        lineLayer.setPath(makeSegments([(0, 0), (length, length)], direction: direction, renderPos: renderPos),
+                          duration: DesignTokens.Animation.guidePart, timing: .easeIn)
+        CATransaction.commit()
     }
 
     private func removeLayers() {

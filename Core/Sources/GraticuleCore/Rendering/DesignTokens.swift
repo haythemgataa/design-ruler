@@ -44,7 +44,10 @@ package enum DesignTokens {
         package static let peekPan: CFTimeInterval = 0.2
         package static let peekHold: CFTimeInterval = 0.6
         package static let peekReturn: CFTimeInterval = 0.2
-        package static let launchWave: CFTimeInterval = 1.5
+        package static let launch: CFTimeInterval = 0.9
+        package static let edgeGlide: CFTimeInterval = 0.12   // crosshair arm to the next edge (arrow keys)
+        package static let guideDraw: CFTimeInterval = 0.32   // a placed guide growing out of the click
+        package static let guidePart: CFTimeInterval = 0.22   // a removed guide opening at the click
     }
 }
 

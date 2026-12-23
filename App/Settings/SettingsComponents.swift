@@ -37,10 +37,10 @@ extension EnvironmentValues {
     }
 }
 
-/// Top of a tab: its icon (light and dark variants in the asset catalog), title and a line or two
-/// about it, with an optional control on the trailing side.
-struct PaneHeader<Title: View, Accessory: View>: View {
-    let icon: String
+/// Top of a tab: its 32pt icon, title and a line or two about it, with an optional control on the
+/// trailing side.
+struct PaneHeader<Icon: View, Title: View, Accessory: View>: View {
+    let icon: Icon
     let description: String
     @ViewBuilder let title: Title
     @ViewBuilder let accessory: Accessory
@@ -48,7 +48,7 @@ struct PaneHeader<Title: View, Accessory: View>: View {
     var body: some View {
         HStack(spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
-                AssetIcon(icon, size: 32)
+                icon
 
                 VStack(alignment: .leading, spacing: 2) {
                     title
@@ -68,7 +68,7 @@ struct PaneHeader<Title: View, Accessory: View>: View {
 }
 
 extension PaneHeader where Accessory == EmptyView {
-    init(icon: String, description: String, @ViewBuilder title: () -> Title) {
+    init(icon: Icon, description: String, @ViewBuilder title: () -> Title) {
         self.init(icon: icon, description: description, title: title, accessory: { EmptyView() })
     }
 }

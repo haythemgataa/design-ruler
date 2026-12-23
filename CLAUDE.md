@@ -45,6 +45,7 @@ App (App/) — the menu bar app
   │   ├─ OnboardingView.swift      — page layout: artwork, title, message, controls, page dots + primary button
   │   └─ OnboardingArtwork.swift   — DotGrid (ripple), Welcome / Permission / MenuBar artwork, MeasurePill
   ├─ Support/
+  │   ├─ CommandGlyph.swift        — the two tools' icons, drawn in SwiftUI
   │   ├─ AppBuild.swift            — version, build, beta flag, canAutoUpdate (Developer ID Team ID present)
   │   └─ AppPreferences.swift      — @Observable singleton over UserDefaults
   └─ Resources/
@@ -78,14 +79,18 @@ Core (Core/) — GraticuleCore, a local Swift package with no dependencies (open
       │   ├─ GuideLineManager.swift     — preview line, placed lines, hover detection
       │   ├─ GuideLine.swift            — line rendering, position pills (via PillRenderer)
       │   ├─ GuideLineStyle.swift       — 5 color presets (dynamic, red, green, orange, blue)
-      │   └─ ColorCircleIndicator.swift — arc-based color indicator, debounced auto-hide
+      │   └─ ColorRingIndicator.swift — the 5 colors as a ring around the cursor, auto-hide
+      ├─ Launch/
+      │   ├─ LaunchAnimation.swift      — base for a tool's launch animation: timeline, hand-over, shared drawing, easings
+      │   ├─ BarrelLaunch.swift         — Measure: a scale unrolls and slides onto the edges
+      │   └─ SnapLaunch.swift           — Alignment Guides: scattered lines snap into the guide
       └─ Rendering/
           ├─ PillRenderer.swift         — shared pill factories, font, paths, text, shadows
           ├─ HintBarView.swift          — glass hint bar, slide animation, expand/collapse
           ├─ HintBarContent.swift       — SwiftUI keycap layouts, HintBarTextStyle
-          ├─ LaunchWave.swift           — launch animation: grid wave from the cursor, dots (Measure) / lines (Guides)
+          ├─ ZoomPill.swift             — zoom level pill, while the hint bar is hidden
           ├─ DesignTokens.swift         — centralized colors, radii, durations, BlendMode
-          └─ TransactionHelpers.swift   — CATransaction.instant{} and .animated{}
+          └─ TransactionHelpers.swift   — CATransaction.instant{} and .animated{}, CAShapeLayer.setPath (path morphs)
 
 Project
   ├─ project.yml                   — xcodegen spec (GraticuleCore from Core/, Sparkle, KeyboardShortcuts)
@@ -217,8 +222,8 @@ Creating fullscreen windows steals focus — title bars gray out. Fix:
 // 5. setActivationPolicy(.accessory)
 // 6. Cleanup old windows
 // 7. createWindow() per captured screen — subclass factory; wireCallbacks() — subclass wiring
-// 8. Show all windows, playLaunchWave() on each
-// 9. makeKey cursor screen, showInitialState()
+// 8. Show all windows
+// 9. makeKey cursor screen, showInitialState() — starts the tool's launch animation
 // 10. Signal handler, inactivity timer
 ```
 
@@ -301,6 +306,18 @@ lineLayer.compositingFilter = BlendMode.difference  // from DesignTokens.swift
 
 The W×H pill and hint bar use normal blend with a dark background so
 text stays readable.
+
+The arms stop 5pt from the cursor, with a 1pt dot on it, so the pixel it points at stays visible.
+The lines path always has the same elements (an edge inside the gap leaves an empty arm), because
+arrow-key skips morph it.
+
+Two difference-blended lines on top of each other invert twice and vanish. Whatever draws near the
+crosshair or a guide has to stay off their lines or stand in for them (the launch animations, the
+preview line hidden under a guide just placed). A group with one difference filter is composited
+first, so lines crossing inside it don't cancel out.
+
+Red means "remove" (hovered selections and guides) and is one of the guide colors, so the overlay
+uses no red accent, although the app icon has a red hairline.
 
 ---
 
@@ -493,8 +510,8 @@ UserDefaults via `AppPreferences`:
 ## 12. Key Behaviors
 
 ### Measure
-- **Launch**: captures all screens, fullscreen overlays appear, cursor hidden,
-  CAShapeLayer crosshair renders, pill fades in at cursor with "0000 × 0000"
+- **Launch**: captures all screens, fullscreen overlays appear, cursor hidden, the edges around the
+  cursor are read at once, and Barrel plays: the crosshair and its pill come in halfway through
 - **Mouse move**: crosshair follows cursor, edges detected, W×H updates.
 - **Arrow keys**: skip to next edge in that direction, stopping once the line reaches the
   screen edge
@@ -509,7 +526,7 @@ UserDefaults via `AppPreferences`:
 - **Pill flip**: animates 0.15s easeOut when swapping sides near edges
 
 ### Alignment Guides
-- **Launch**: captures all screens, fullscreen overlays, preview line follows cursor.
+- **Launch**: captures all screens, fullscreen overlays, Snap plays and turns into the preview line.
   Starts dynamic + vertical; with Remember Color and Direction on it starts with
   the color and direction the last session ended with (preview, resize cursor, pill, every screen)
 - **Tab**: toggle preview direction (vertical ↔ horizontal)
@@ -518,7 +535,7 @@ UserDefaults via `AppPreferences`:
 - **Hover placed line**: 5px screen-space threshold (divided by zoom scale for
   the capture-space comparison), line turns red+dashed, "Remove" pill,
   pointing hand cursor
-- **Click hovered line**: removes it (shrink-to-click-point animation)
+- **Click hovered line**: removes it (it opens at the click and runs off both edges)
 - **Conflict resolution**: hover-first — clicking a hovered line removes it;
   clicking where no line is hovered places a new one
 - **Z**: cycle zoom 1x → 2x → 4x → 1x; placed lines stay on the same pixels
@@ -555,18 +572,21 @@ prevents overlapping animations.
 ### Cursor on Launch
 - **Measure**: `CursorManager.shared.hide()` called in
   `MeasureWindow.showInitialState()`. Cursor is hidden immediately; the
-  CAShapeLayer crosshair renders from the start.
+  launch animation draws around it until the crosshair comes in.
 - **Alignment Guides**: `CursorManager.shared.showResize(cursor)` called in
   `AlignmentGuidesWindow.showInitialState()`. Resize cursor visible immediately.
 
 Both use `OverlayWindow`'s `cursorUpdate(with:)` override to maintain cursor
 state against system resets.
 
-### Pill Initialization (CrosshairView)
-On launch, pill appears at cursor position with "0000 × 0000" and fades in
-over 0.3s easeOut. `showInitialPill(at:)` sets all pill layer opacities to 0
-in `CATransaction.instant { }`, calls `layoutPill()`, then animates
-opacity to 1.
+### Crosshair Reveal (CrosshairView)
+`reveal(over:)` grows the arms and their end marks out of the center and fades the pill in (0.15s).
+The launch animation calls it; with Reduce Motion it runs at once. A mouse move on the way completes
+the arms.
+
+### Edge Glide (CrosshairView)
+Arrow-key skips slide the arm and its end mark to the new edge over `edgeGlide` (0.12s easeOut);
+the numbers change at once. A mouse move stops it instantly.
 
 ### Selection Snap (SelectionOverlay)
 When a drag-to-select snaps to a detected edge, the selection boundary
@@ -576,15 +596,15 @@ animates to the snapped position.
 When a selection is too small (< 4x4px), a shake animation provides
 feedback before the selection is dismissed.
 
-### Guide Line Shrink-to-Point (GuideLine)
-On removal, the guide line shrinks toward the click point. Anchor point
-is adjusted so the shrink animation moves toward the specific click
-position rather than the layer center.
+### Placing and Removing a Guide (GuideLine)
+A placed guide grows out of the click to both edges (`drawOut`, `guideDraw` 0.32s easeOut). The
+preview line underneath is hidden until the cursor moves on: it would hide the growth, and two dynamic
+lines cancel out. A removed guide opens at the click and its halves run off the screen (`part`,
+`guidePart` 0.22s easeIn). A pan or zoom ends a running draw-out at once.
 
-### Color Circle Indicator (ColorCircleIndicator)
-Arc layout (~108 degrees, 5 circles). Active circle is larger with white
-border. Fade-in on appearance, debounced auto-hide after ~1s via
-`DispatchWorkItem`.
+### Color Ring (ColorRingIndicator)
+Five segments around the cursor, the current one thicker, each with a dark edge. Fades and scales in,
+follows the cursor, hides after 1.1s; then `onHidden` brings the position pill back.
 
 ### Zoom Transform (OverlayWindow)
 `contentLayer.transform` animates over `DesignTokens.Animation.zoom` (0.25s
@@ -605,36 +625,30 @@ viewport: pan-out (`peekPan` 0.2s) → hold (`peekHold` 0.6s) → return
 travels with the content. Return phase runs from a cancellable
 `DispatchWorkItem`; `isPeekAnimating` guards pan updates.
 
-### Launch Wave (LaunchWave)
-On launch a wave of grid marks spreads from the cursor over `DesignTokens.Animation.launchWave` (1.5s,
-easeOut cubic), with a soft halo near the front, a light wash across the band and a 1pt line at the
-front, all under the crosshair's difference blend. `OverlayWindow.launchWaveStyle` picks the marks:
-Measure keeps `.dots` (1.5pt dots every 12pt, every 8th a 3pt major), Alignment Guides overrides
-with `.lines` (one-pixel grid lines on the same 12pt grid, every 8th brighter). Tuned in a browser
-prototype; the values live in `LaunchWave.Look`.
-- Core Animation only, nothing on the main thread per frame and nothing screen-sized to draw or upload:
-  `start()` draws one 96pt tile of 8×8 marks (and one of their halos), ~2-3ms per screen, then the
-  render server runs every frame. Nested `CAReplicatorLayer`s repeat the tile from the screen's
-  top-left: screen-sized bitmaps cost ~80ms of commit (copied to the render server) and ~110MB
-- Layers in a container under `contentLayer` (zooms with the screenshot, stays below overlay UI):
-  wash = radial `CAGradientLayer`; halo and marks = replicated tiles masked by radial gradients;
-  ring = stroked `CAShapeLayer`. The container has `compositingFilter = difference` and a filled
-  circle mask (half a pixel past the ring's outer edge, so it keeps the ring's antialiasing) that is
-  the hard front. The mask path also carries zero-length subpaths at two opposite screen corners
-  so its bounding box is screen-sized from the first frame (section 18)
-- The band moves by keyframing the gradients' `locations` and the circles' `path` at 60fps with
-  the easing baked in, so every keyframe differs from the last (section 18). The timeline starts
-  once the front has left the origin (`startProgress`): before that every stop sits clamped at 0
-  and the locations would hold still. The fade-in is its own short opacity animation
-- `CAGradientLayer` draws in 256 steps (radius/256 per step, 10-20pt across a screen), so the
-  gradients only shape the smooth falloff; the front edge and line are vector shapes
-- Band geometry per screen: band width = 40% of (distance from the cursor to the screen's farthest
-  corner − distance from the cursor to the screen). The cursor's screen starts at the cursor; other screens get the cursor's
-  position in their coordinates (off-screen) and the wave sweeps in from that side
-- Removed by the completion block of the transaction that adds every animation (set before any
-  is added: the block only waits for animations added after it); cancelled on exit; skipped with
-  Reduce Motion
-- Never moves the screenshot itself: measurements stay exact during the animation
+### Launch Animations (Launch/)
+Every tool opens with its own, on the cursor's screen only: a small drawing around the cursor that puts
+together the tool's own instrument and then hands over to it. They share `DesignTokens.Animation.launch`
+(0.9s), thin white lines under a difference blend, and tiny labels with real numbers, so they read as one
+family. Tuned in a browser prototype; the values live in each file's `Look`.
+- **Barrel** (Measure): one tick grows and unrolls into a scale on each axis, as if engraved around the
+  loupe's barrel (positions go by `sin` of the angle, so ticks bunch up at the ends). It rolls four ticks to
+  rest, then its ends slide onto the detected edges while the crosshair's arms grow to meet them. The
+  labels are the distances to the edges
+- **Snap** (Alignment Guides): the guide cut into pieces, short near the cursor and longer further out.
+  They appear from the cursor outward, each growing away from it, scattered to both sides, then snap in
+  (also outward) and become the line. The five furthest near the cursor say how far off they are, counting
+  down. Random every time. In the guide's color, or inverted for dynamic
+- A **color picker** is planned: Bezel, from the same prototype, is meant for it (a tick ring that turns,
+  counts 0 to 360° and closes around the pixel)
+- `LaunchAnimation` runs them: a subclass adds layers in `build()`, says in `reveal` when the tool's live
+  drawing comes in and in `end` when it's over. `onReveal` and `onFinish` hand over. The tool hides its
+  drawing with `hideForDrag()` / `holdForLaunch()` first
+- Every curve is baked into 60fps keyframes on the layers, played by the render server: about 2ms to
+  build, 120Hz on a ProMotion display, nothing on the main thread per frame except following the mouse.
+  Layers hold their final values, so nothing jumps when the animation is removed
+- Moving up to 24pt (a hand settling after a shortcut) keeps it playing and it follows the cursor; a
+  bigger move, a click or a key finishes it at once. Esc and exit remove it without handing over
+- Skipped with Reduce Motion. Other screens show nothing
 
 ### Fade-In Pattern
 Standard pattern used across the codebase:
@@ -805,8 +819,8 @@ Session guards prevent overlapping invocations:
   size (`[]` makes it zero), and `.preferredContentSize` breaks the animation (section 18)
 - Every tab opens with a `PaneHeader` card: a 32pt icon, title, a line or two about it, and an
   optional trailing control. The icons are image sets in `Assets.xcassets`, 256px, drawn with
-  `AssetIcon` (Settings and onboarding), never a resized `Image` (section 18). `MeasureIcon` and
-  `AlignmentGuidesIcon` have a dark-appearance variant. The app's is `GraticuleIconSmall` up to about
+  `AssetIcon` (Settings and onboarding), never a resized `Image` (section 18). The tools' icons
+  are drawn (`CommandGlyph`: the loupe's ring on a blueprint tile). The app's is `GraticuleIconSmall` up to about
   40pt and `GraticuleIcon` above, not `NSApp.applicationIconImage`: that one carries the tile's
   margin and shadow
 - General: header (name with a Beta badge for 0.x versions, "Version X (build)", Check for
@@ -1096,8 +1110,21 @@ Bugs encountered and fixed — avoid re-introducing these:
   overlay froze on every launch. Completed animations kept with `fillMode = .forwards` are fine, as are
   holds in other windows. Keep every overlay animation changing for its whole duration (drive
   holds with timers, as peek does). Only lone animations were tested: delayed starts that overlap
-  a changing animation (`ColorCircleIndicator`'s backwards-filled stagger, `SelectionOverlay`'s
+  a changing animation (`SelectionOverlay`'s
   delayed fade inside the shake group) are unverified.
+
+- **Expecting `CAShapeLayer.path` to animate by itself**: it has no implicit animation, not even
+  inside `CATransaction.animated`. The selection's snap jumped for that reason until 0.2.3. Use
+  `CAShapeLayer.setPath(_:duration:)`, with the same elements in both paths.
+
+- **Treating a solid color as one value**: on macOS 27 neighboring pixels of a flat color come back
+  from the screen capture slightly apart: up to 3 levels on a blue button, 2 on a light gray page, 1 on
+  white (built-in display). Tolerance 1 then finds edges inside solid shapes, in 0.2.3 too.
+
+- **Activating the window that's already active**: opening an overlay under the cursor also sends
+  `mouseEntered`, and the coordinators ran `activate()` for it, which shows the crosshair or preview line.
+  Harmless until a launch animation needed them hidden. `activateWindow` overrides return early when the
+  window is already `activeWindow`.
 
 - **CATransaction completion block set after the animations**: the block only waits for animations
   added after `setCompletionBlock`. The first launch wave added its keyframes in helpers before
@@ -1217,7 +1244,8 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] Past the last edge, more arrow presses do nothing, and one shift+arrow brings the last
   edge back
 - [ ] Mouse move resets skip counts
-- [ ] Drag-to-select snaps to edges, minimum 4x4px enforced
+- [ ] Arrow keys glide the arm to the new edge; moving the mouse mid-glide puts the crosshair right
+- [ ] Drag-to-select snaps to edges (the outline visibly moves), minimum 4x4px enforced
 - [ ] Dragging around a bordered button shows the same W × H as hovering inside it (Smart / Always)
 - [ ] Hover selection shows pointing hand, click removes
 - [ ] Count 1px Borders preference works: Smart / Always / Never (values smart, include, none)
@@ -1242,9 +1270,10 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] Tab toggles vertical ↔ horizontal
 - [ ] Click places guide line with position pill
 - [ ] Spacebar cycles through 5 color presets
-- [ ] Color circle indicator appears and auto-hides
+- [ ] Color ring appears around the cursor, follows it and hides; the position pill comes back
 - [ ] Hover placed line: red+dashed, "Remove" pill, pointing hand cursor
-- [ ] Click hovered line removes with shrink animation
+- [ ] A click grows the guide out of the cursor (dynamic color included: no blink); clicking a hovered
+  guide opens it at the click, both halves run off the screen
 - [ ] Z zooms; placed lines stay pinned to the same pixels at 2x and 4x
 - [ ] Hover threshold still feels like 5px while zoomed
 - [ ] ESC exits silently
@@ -1268,16 +1297,16 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] Without Screen Recording permission, no black overlay appears: the onboarding window
   shows its Screen Recording page
 - [ ] macOS 14/15: Alignment Guides collapsed hint bar shows Tab/Space keycaps, not arrows
-- [ ] Pill shows "0000 × 0000" on launch, fades in (Measure)
+- [ ] Measure opens on the real W × H under the cursor, without moving the mouse
 - [ ] Pill animates smoothly when flipping sides near edges
 - [ ] Hint bar slides (not jumps) when swapping top/bottom
-- [ ] Launch wave plays on every launch, from the cursor: dots in Measure, grid lines in Alignment
-  Guides; other screens get it sweeping in from the cursor's side; no pop when it ends
-- [ ] Launch wave shows on light, dark and mid-tone backgrounds (dots or grid lines, and the front
-  line, invert)
-- [ ] Launch wave doesn't freeze the overlay on the built-in display (cursor on each screen,
-  hint bar on and off); the crosshair keeps tracking during it
-- [ ] Launch wave skipped with Reduce Motion; Z during the wave zooms it with the screenshot
+- [ ] Measure opens with Barrel: the ends of the scale land on the crosshair's end marks; labels match
+  the distances. Alignment Guides opens with Snap: no blink or jump when the pieces become the line
+- [ ] Both show on light, dark and mid-tone backgrounds; Snap in every guide color, vertical and horizontal
+- [ ] Moving a little keeps the launch playing around the cursor; a real move, click, arrow, Tab, Space
+  or Z shows the live tool at once; a click mid-launch places exactly one guide
+- [ ] Neither freezes the overlay on the built-in display (hint bar on and off)
+- [ ] Skipped with Reduce Motion: crosshair and pill, or guide and pill, right away
 - [ ] macOS 14/15: collapsed hint bar panels slide in from the expanded bar's edges
 
 ### Onboarding
