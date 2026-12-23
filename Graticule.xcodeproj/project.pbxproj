@@ -23,6 +23,7 @@
 		C472E6EFBC0A6002D260754F /* KeyboardShortcuts in Frameworks */ = {isa = PBXBuildFile; productRef = 0542BC50BC28244ECB07BE90 /* KeyboardShortcuts */; };
 		C67AEA69C5AA9A2462C94A5C /* AppPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1414F10DAD87CE02DAFAF0A /* AppPreferences.swift */; };
 		D103F4BA2460DFA5C3C2E432 /* HotkeyController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05FFDD98BB5F7696C1D40C5B /* HotkeyController.swift */; };
+		E2DA216B7EFB4B847A969013 /* CommandGlyph.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14EB9A521E954CC3D4A72AE4 /* CommandGlyph.swift */; };
 		EC58A0A740F3BD74816A6C0D /* OnboardingArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FEA0FCCE0188DE2191690BF /* OnboardingArtwork.swift */; };
 /* End PBXBuildFile section */
 
@@ -30,6 +31,7 @@
 		0438045475D0B8BC25EC2F32 /* Core */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Core; path = Core; sourceTree = SOURCE_ROOT; };
 		05FFDD98BB5F7696C1D40C5B /* HotkeyController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotkeyController.swift; sourceTree = "<group>"; };
 		0FEA0FCCE0188DE2191690BF /* OnboardingArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingArtwork.swift; sourceTree = "<group>"; };
+		14EB9A521E954CC3D4A72AE4 /* CommandGlyph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandGlyph.swift; sourceTree = "<group>"; };
 		160EC2B03C8520B2F310A0C6 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		2C7AF8175AE1142FE127EFD8 /* MenuBarController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarController.swift; sourceTree = "<group>"; };
 		3B0818926AB791752144BB45 /* Graticule.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Graticule.entitlements; sourceTree = "<group>"; };
@@ -66,6 +68,7 @@
 			children = (
 				8EDBCECF76381AD0959A0659 /* AppBuild.swift */,
 				A1414F10DAD87CE02DAFAF0A /* AppPreferences.swift */,
+				14EB9A521E954CC3D4A72AE4 /* CommandGlyph.swift */,
 			);
 			path = Support;
 			sourceTree = "<group>";
@@ -236,6 +239,7 @@
 				4DA68C31F0F23864F0833CEA /* AppBuild.swift in Sources */,
 				588DBF4C068CDB418EEAF7F1 /* AppDelegate.swift in Sources */,
 				C67AEA69C5AA9A2462C94A5C /* AppPreferences.swift in Sources */,
+				E2DA216B7EFB4B847A969013 /* CommandGlyph.swift in Sources */,
 				D103F4BA2460DFA5C3C2E432 /* HotkeyController.swift in Sources */,
 				69BEC1C20E9F323C063A75AC /* HotkeyNames.swift in Sources */,
 				BE9D0BFA4B6268836B1A837C /* MenuBarController.swift in Sources */,

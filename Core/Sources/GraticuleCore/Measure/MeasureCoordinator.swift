@@ -64,8 +64,11 @@ open class MeasureCoordinator: OverlayCoordinator {
     }
 
     override open func activateWindow(_ window: NSWindow) {
+        // Opening the overlay under the cursor also reports it as entered: it's already active, and
+        // activating it again would show the crosshair the launch animation is still hiding
+        let isAlreadyActive = window === activeWindow
         super.activateWindow(window)
-        guard let measureWindow = window as? MeasureWindow else { return }
+        guard !isAlreadyActive, let measureWindow = window as? MeasureWindow else { return }
         measureWindow.activate(firstMoveAlreadyReceived: firstMoveReceived)
     }
 }

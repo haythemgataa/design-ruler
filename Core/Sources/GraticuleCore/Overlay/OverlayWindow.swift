@@ -24,7 +24,7 @@ package class OverlayWindow: NSWindow, OverlayWindowProtocol {
     private var isAnimatingZoom = false
     private var zoomAnimationGeneration = 0  // stale animation-end callbacks must not clear a newer zoom's flag
     package var isPeekAnimating = false
-    private var launchWave: LaunchWave?
+    private var launch: LaunchAnimation?
 
     // Callbacks for multi-monitor coordination
     package var onRequestExit: (() -> Void)?
@@ -129,28 +129,29 @@ package class OverlayWindow: NSWindow, OverlayWindowProtocol {
         self.contentLayer = layer
     }
 
-    // MARK: - Launch Wave
+    // MARK: - Launch Animation
 
-    /// Play the launch wave over the screenshot, spreading from the cursor. Called by the coordinator
-    /// on every window as it is shown: on the other screens the wave sweeps in from the cursor's
-    /// side. Skipped with Reduce Motion.
-    package func playLaunchWave() {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let contentLayer else { return }
-        cancelLaunchWave()
-        let mouse = NSEvent.mouseLocation
-        let origin = CGPoint(x: mouse.x - screenBounds.origin.x, y: mouse.y - screenBounds.origin.y)
-        let wave = LaunchWave(style: launchWaveStyle)
-        launchWave = wave
-        wave.start(in: contentLayer, origin: origin, scale: backingScaleFactor)
+    /// Play the tool's launch animation over `layer`, which holds the tool's own drawing. The subclass
+    /// keeps that drawing hidden and brings it in from the animation's callbacks. Only the cursor's
+    /// screen has one. Returns false with Reduce Motion: show everything right away instead.
+    package func startLaunch(_ animation: LaunchAnimation, in layer: CALayer) -> Bool {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return false }
+        cancelLaunch()
+        launch = animation
+        animation.start(in: layer)
+        return true
     }
 
-    /// The wave's marks. Measure keeps the dots; Alignment Guides overrides with grid lines.
-    package var launchWaveStyle: LaunchWave.Style { .dots }
+    /// The user is getting to work (a click, a key press): show the tool's own drawing now.
+    package func finishLaunch() {
+        launch?.finish()
+        launch = nil
+    }
 
-    /// Remove the wave immediately. Called on exit.
-    package func cancelLaunchWave() {
-        launchWave?.cancel()
-        launchWave = nil
+    /// Remove the launch animation without a trace. Called on exit.
+    package func cancelLaunch() {
+        launch?.cancel()
+        launch = nil
     }
 
     // MARK: - Zoom
@@ -262,6 +263,7 @@ package class OverlayWindow: NSWindow, OverlayWindowProtocol {
         // frame's pan, detection and hit-testing land (zoom - 1) x the mouse delta off the cursor.
         cancelPanAnimations()
         updateZoomPan(from: previous, to: windowPoint)
+        launch?.cursorMoved(to: windowPoint)
         handleMouseMoved(to: windowPoint)
 
         if hintBarView.superview != nil {
@@ -276,6 +278,7 @@ package class OverlayWindow: NSWindow, OverlayWindowProtocol {
             onRequestExit?()
             return
         }
+        finishLaunch()
         if OverlayWindow.isZoomKey(event) { // Z — zoom toggle (shared infrastructure)
             guard !event.isARepeat else { return }  // holding Z must not keep cycling levels
             if hintBarView.superview != nil { hintBarView.pressKey(.zoom) }

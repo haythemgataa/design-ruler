@@ -28,8 +28,17 @@ package final class GuideLineManager {
     // Hover state
     package private(set) var hoveredLine: GuideLine? = nil
 
+    /// False while the cursor is on another screen.
+    private var isActive = true
+
+    /// The preview line is hidden under the guide just placed, until the cursor moves on.
+    private var isPreviewCovered = false
+
+    /// The launch animation is still playing in place of the pill.
+    private var isPillHeld = false
+
     // Color indicator
-    private var colorIndicator: ColorCircleIndicator?
+    private var colorIndicator: ColorRingIndicator?
 
     package init(parentLayer: CALayer, scale: CGFloat, screenSize: CGSize) {
         self.parentLayer = parentLayer
@@ -63,6 +72,7 @@ package final class GuideLineManager {
 
         currentPosition = position
         currentCursorAlongAxis = cursorAlongAxis
+        uncoverPreview()
 
         previewLine.update(
             capturePosition: position,
@@ -74,16 +84,16 @@ package final class GuideLineManager {
         )
 
         // Follow cursor with color indicator (window-space)
-        colorIndicator?.updatePosition(at: windowPoint, screenSize: screenSize)
+        colorIndicator?.updatePosition(at: windowPoint)
 
-        // Hide pill when color indicator is showing
-        if colorIndicator?.isVisible == true && !previewLine.isInRemoveMode {
+        // Hide pill when color indicator is showing, or the launch animation hasn't got to it yet
+        if isPillHeld || (colorIndicator?.isVisible == true && !previewLine.isInRemoveMode) {
             previewLine.hidePill()
         }
     }
 
-    /// Place a guide line at the current preview position.
-    package func placeGuide() {
+    /// Place a guide line at the current preview position. It grows out of the click.
+    package func placeGuide(windowPoint: NSPoint) {
         let newLine = GuideLine(
             direction: currentDirection,
             position: currentPosition,
@@ -103,17 +113,28 @@ package final class GuideLineManager {
             zoomState: zoomState
         )
 
-        // Fade in
-        newLine.setOpacity(0, animated: false)
-        newLine.setOpacity(1, animated: true)
+        newLine.drawOut(from: alongAxis(windowPoint), zoomState: zoomState, screenSize: screenSize)
+
+        // The preview sits right where the new line grows: it would hide the growth, and in the dynamic
+        // color the two would invert each other away
+        previewLine.setLineVisible(false)
+        isPreviewCovered = true
 
         placedLines.append(newLine)
+    }
+
+    /// Bring the preview line back after placing a guide, unless that guide is being hovered.
+    private func uncoverPreview() {
+        guard isPreviewCovered else { return }
+        isPreviewCovered = false
+        if hoveredLine == nil { previewLine.setLineVisible(true) }
     }
 
     /// Toggle preview direction between vertical and horizontal.
     /// `windowPoint` is needed to compute the window-space cursor-along-axis for pill positioning.
     package func toggleDirection(windowPoint: NSPoint) {
         currentDirection = currentDirection.toggled()
+        uncoverPreview()
 
         // Swap axes: vertical position=x, along=y; horizontal position=y, along=x
         swap(&currentPosition, &currentCursorAlongAxis)
@@ -132,6 +153,7 @@ package final class GuideLineManager {
     /// `windowPoint` is in window-space for color indicator positioning.
     package func cycleStyle(windowPoint: NSPoint) {
         currentStyle = currentStyle.next()
+        uncoverPreview()
         let styleIndex = GuideLineStyle.allCases.firstIndex(of: currentStyle)!
 
         // Update preview line to new color
@@ -145,10 +167,10 @@ package final class GuideLineManager {
         )
 
         // Show/update color indicator (window-space)
-        if colorIndicator == nil {
-            colorIndicator = ColorCircleIndicator(parentLayer: parentLayer, scale: scale, screenSize: screenSize)
-        }
-        colorIndicator!.show(at: windowPoint, activeIndex: styleIndex, screenSize: screenSize)
+        let indicator = colorIndicator ?? ColorRingIndicator(parentLayer: parentLayer, scale: scale)
+        colorIndicator = indicator
+        indicator.onHidden = { [weak self] in self?.showPill() }
+        indicator.show(at: windowPoint, activeIndex: styleIndex)
         previewLine.hidePill()
     }
 
@@ -225,9 +247,9 @@ package final class GuideLineManager {
         return nearest
     }
 
-    /// Remove a placed line immediately.
-    package func removeLine(_ line: GuideLine) {
-        line.remove(animated: false)
+    /// Remove a placed line: it opens at the click and runs off both edges.
+    package func removeLine(_ line: GuideLine, windowPoint: NSPoint) {
+        line.part(at: line.direction == .vertical ? windowPoint.y : windowPoint.x, zoomState: zoomState, screenSize: screenSize)
         placedLines.removeAll { $0 === line }
         hoveredLine = nil
     }
@@ -238,15 +260,56 @@ package final class GuideLineManager {
         previewLine.setLineVisible(true)
     }
 
+    /// The launch animation stands in for the preview line and its pill, until `showPillAfterLaunch`
+    /// and `showLineAfterLaunch`.
+    package func holdForLaunch() {
+        isPillHeld = true
+        previewLine.hidePill()
+        previewLine.setLineVisible(false)
+    }
+
+    package func showPillAfterLaunch() {
+        isPillHeld = false
+        previewLine.fadeInPill()
+    }
+
+    package func showLineAfterLaunch() {
+        previewLine.setLineVisible(true)
+    }
+
     /// Hide preview line and pill (for multi-monitor deactivation).
     package func hidePreview() {
+        isActive = false
+        isPreviewCovered = false
         previewLine.setLineVisible(false)
         previewLine.hidePill()
     }
 
     /// Show preview line (for multi-monitor activation).
     package func showPreview() {
+        isActive = true
+        isPreviewCovered = false
         previewLine.setLineVisible(true)
+    }
+
+    /// The color ring has gone: its place by the cursor is the position pill's again.
+    private func showPill() {
+        guard isActive else { return }
+        let point = capturePointToWindowPoint(currentCapturePoint, zoomState: zoomState)
+        previewLine.update(
+            capturePosition: currentPosition,
+            cursorAlongAxis: alongAxis(point),
+            screenSize: screenSize,
+            direction: currentDirection,
+            style: currentStyle,
+            zoomState: zoomState
+        )
+    }
+
+    private var currentCapturePoint: NSPoint {
+        currentDirection == .vertical
+            ? NSPoint(x: currentPosition, y: currentCursorAlongAxis)
+            : NSPoint(x: currentCursorAlongAxis, y: currentPosition)
     }
 
     /// Reposition all lines after zoom/pan change.
@@ -254,11 +317,7 @@ package final class GuideLineManager {
         zoomState = newZoomState
 
         // Reposition preview line — derive window-space cursor-along-axis from capture-space
-        let capturePt = NSPoint(
-            x: currentDirection == .vertical ? currentPosition : currentCursorAlongAxis,
-            y: currentDirection == .vertical ? currentCursorAlongAxis : currentPosition
-        )
-        let windowPt = capturePointToWindowPoint(capturePt, zoomState: zoomState)
+        let windowPt = capturePointToWindowPoint(currentCapturePoint, zoomState: zoomState)
 
         previewLine.update(
             capturePosition: currentPosition,

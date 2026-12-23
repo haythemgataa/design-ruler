@@ -242,8 +242,19 @@ package final class MeasureWindow: OverlayWindow {
         // Seed lastCursorPosition so a Z press before the first mouse move anchors the zoom at
         // the cursor instead of (0,0), the bottom-left corner.
         initCursorPosition()
-        crosshairView.showInitialPill(at: lastCursorPosition)
         hintBarEntrance()
+
+        // Real readings from the first frame; the launch animation slides its scale onto these edges
+        let cursor = lastCursorPosition
+        crosshairView.hideForDrag()
+        guard let edges = edgeDetector.onMouseMoved(at: captureScreenPoint(from: cursor)), let layer = crosshairView.layer else { return }
+        crosshairView.update(cursor: cursor, edges: edges)
+        let launch = BarrelLaunch(cursor: cursor, scale: backingScaleFactor, reach: .init(
+            left: edges.left?.distance ?? cursor.x, right: edges.right?.distance ?? screenBounds.width - cursor.x,
+            top: edges.top?.distance ?? screenBounds.height - cursor.y, bottom: edges.bottom?.distance ?? cursor.y
+        ))
+        launch.onReveal = { [weak self] in self?.crosshairView.reveal(over: $0) }
+        if !startLaunch(launch, in: layer) { crosshairView.reveal(over: 0) }
     }
 
     override package func cancelPanAnimations() {
@@ -293,28 +304,28 @@ package final class MeasureWindow: OverlayWindow {
             if !event.isARepeat && hintVisible { hintBarView.pressKey(.left) }
             let edges = shift ? edgeDetector.decrementSkip(.right) : edgeDetector.incrementSkip(.left)
             if let edges {
-                crosshairView.update(cursor: crosshairView.cursorPosition, edges: edges, zoomScale: zs)
+                crosshairView.update(cursor: crosshairView.cursorPosition, edges: edges, zoomScale: zs, glides: true)
                 peekToEdge(edges, direction: shift ? .right : .left)
             }
         case 124: // Right arrow
             if !event.isARepeat && hintVisible { hintBarView.pressKey(.right) }
             let edges = shift ? edgeDetector.decrementSkip(.left) : edgeDetector.incrementSkip(.right)
             if let edges {
-                crosshairView.update(cursor: crosshairView.cursorPosition, edges: edges, zoomScale: zs)
+                crosshairView.update(cursor: crosshairView.cursorPosition, edges: edges, zoomScale: zs, glides: true)
                 peekToEdge(edges, direction: shift ? .left : .right)
             }
         case 125: // Down arrow
             if !event.isARepeat && hintVisible { hintBarView.pressKey(.down) }
             let edges = shift ? edgeDetector.decrementSkip(.top) : edgeDetector.incrementSkip(.bottom)
             if let edges {
-                crosshairView.update(cursor: crosshairView.cursorPosition, edges: edges, zoomScale: zs)
+                crosshairView.update(cursor: crosshairView.cursorPosition, edges: edges, zoomScale: zs, glides: true)
                 peekToEdge(edges, direction: shift ? .top : .bottom)
             }
         case 126: // Up arrow
             if !event.isARepeat && hintVisible { hintBarView.pressKey(.up) }
             let edges = shift ? edgeDetector.decrementSkip(.bottom) : edgeDetector.incrementSkip(.top)
             if let edges {
-                crosshairView.update(cursor: crosshairView.cursorPosition, edges: edges, zoomScale: zs)
+                crosshairView.update(cursor: crosshairView.cursorPosition, edges: edges, zoomScale: zs, glides: true)
                 peekToEdge(edges, direction: shift ? .bottom : .top)
             }
         default:
@@ -323,6 +334,7 @@ package final class MeasureWindow: OverlayWindow {
     }
 
     override package func deactivate() {
+        finishLaunch()
         cancelPeek()
         crosshairView.hideForDrag()
         if isHoveringSelection {
@@ -374,6 +386,7 @@ package final class MeasureWindow: OverlayWindow {
 
     override package func mouseDown(with event: NSEvent) {
         onActivity?()
+        finishLaunch()
         let windowPoint = event.locationInWindow
         trackCursorWithoutPanning(to: windowPoint)
 

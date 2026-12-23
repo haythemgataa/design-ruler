@@ -19,6 +19,8 @@ package final class CrosshairView: NSView {
 
     // Crosshair constants
     private let crossFootHalf: CGFloat = 4.0
+    /// The arms stop this far from the cursor, so the pixel it points at stays visible.
+    private let centerGap: CGFloat = 5.0
 
     // Pill layout constants
     private let pillHeight = DesignTokens.Pill.height
@@ -30,6 +32,10 @@ package final class CrosshairView: NSView {
     private let wPadRight: CGFloat = 6
     private let hPadLeft: CGFloat = 6
     private let hPadRight: CGFloat = 8
+
+    /// Where the arms end, in window space.
+    private typealias Tips = (left: CGFloat, right: CGFloat, bottom: CGFloat, top: CGFloat)
+    private var tips: Tips = (0, 0, 0, 0)
 
     // Pill position state (for swap animation)
     private var pillIsOnLeft = false
@@ -121,7 +127,8 @@ package final class CrosshairView: NSView {
     /// Batch-update cursor + edges. Only updates layer properties (GPU-composited).
     /// `zoomScale` scales visual edge positions so crosshair lines align with the zoomed content.
     /// W×H dimensions always show capture-space (unzoomed) measurements.
-    package func update(cursor: NSPoint, edges: DirectionalEdges, zoomScale: CGFloat = 1.0) {
+    /// `glides` slides an arm to its new edge instead of jumping (arrow-key skips).
+    package func update(cursor: NSPoint, edges: DirectionalEdges, zoomScale: CGFloat = 1.0, glides: Bool = false) {
         cursorPosition = cursor
 
         let cx = cursor.x
@@ -144,18 +151,10 @@ package final class CrosshairView: NSView {
         let topY = edges.top.map { cy + $0.distance * zoomScale } ?? vh
         let bottomY = edges.bottom.map { cy - $0.distance * zoomScale } ?? 0
 
+        let glide = glides ? DesignTokens.Animation.edgeGlide : nil
         CATransaction.instant {
-            // --- Lines path ---
-            let path = CGMutablePath()
-            path.move(to: CGPoint(x: leftX, y: cy))
-            path.addLine(to: CGPoint(x: cx - 1, y: cy))
-            path.move(to: CGPoint(x: cx + 1, y: cy))
-            path.addLine(to: CGPoint(x: rightX, y: cy))
-            path.move(to: CGPoint(x: cx, y: bottomY))
-            path.addLine(to: CGPoint(x: cx, y: cy - 1))
-            path.move(to: CGPoint(x: cx, y: cy + 1))
-            path.addLine(to: CGPoint(x: cx, y: topY))
-            linesLayer.path = path
+            tips = (leftX, rightX, bottomY, topY)
+            linesLayer.setPath(armsPath(cursor: cursor, tips: tips), duration: glide)
 
             // --- Cross-feet (absorbed: green, thicker, longer) ---
             let hf = crossFootHalf
@@ -166,16 +165,16 @@ package final class CrosshairView: NSView {
             let ta = edges.top?.borderAbsorbed ?? false
             let ba = edges.bottom?.borderAbsorbed ?? false
 
-            updateFoot(leftFoot, edge: edges.left, absorbed: la,
+            updateFoot(leftFoot, edge: edges.left, absorbed: la, glide: glide,
                        p1: CGPoint(x: leftX, y: cy - (la ? ahf : hf)),
                        p2: CGPoint(x: leftX, y: cy + (la ? ahf : hf)))
-            updateFoot(rightFoot, edge: edges.right, absorbed: ra,
+            updateFoot(rightFoot, edge: edges.right, absorbed: ra, glide: glide,
                        p1: CGPoint(x: rightX, y: cy - (ra ? ahf : hf)),
                        p2: CGPoint(x: rightX, y: cy + (ra ? ahf : hf)))
-            updateFoot(topFoot, edge: edges.top, absorbed: ta,
+            updateFoot(topFoot, edge: edges.top, absorbed: ta, glide: glide,
                        p1: CGPoint(x: cx - (ta ? ahf : hf), y: topY),
                        p2: CGPoint(x: cx + (ta ? ahf : hf), y: topY))
-            updateFoot(bottomFoot, edge: edges.bottom, absorbed: ba,
+            updateFoot(bottomFoot, edge: edges.bottom, absorbed: ba, glide: glide,
                        p1: CGPoint(x: cx - (ba ? ahf : hf), y: bottomY),
                        p2: CGPoint(x: cx + (ba ? ahf : hf), y: bottomY))
         }
@@ -186,27 +185,51 @@ package final class CrosshairView: NSView {
         let h = Int(topDist + bottomDist)
 
         layoutPill(cx: cx, cy: cy, vw: vw, w: w, h: h)
-        updateZoomPillPosition(cursor: cursor)
+        zoomPill?.move { zoomPillPosition(cursor: cursor, size: $0) }
     }
 
-    // MARK: - Initial pill
+    /// Four arms with a gap around the cursor, and a dot on it. An edge inside the gap leaves an empty
+    /// arm, so the path always has the same elements and can morph.
+    private func armsPath(cursor: NSPoint, tips: Tips) -> CGPath {
+        let (cx, cy, gap) = (cursor.x, cursor.y, centerGap)
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: min(tips.left, cx - gap), y: cy))
+        path.addLine(to: CGPoint(x: cx - gap, y: cy))
+        path.move(to: CGPoint(x: cx + gap, y: cy))
+        path.addLine(to: CGPoint(x: max(tips.right, cx + gap), y: cy))
+        path.move(to: CGPoint(x: cx, y: min(tips.bottom, cy - gap)))
+        path.addLine(to: CGPoint(x: cx, y: cy - gap))
+        path.move(to: CGPoint(x: cx, y: cy + gap))
+        path.addLine(to: CGPoint(x: cx, y: max(tips.top, cy + gap)))
+        path.move(to: CGPoint(x: cx - 0.5, y: cy))
+        path.addLine(to: CGPoint(x: cx + 0.5, y: cy))
+        return path
+    }
 
-    /// Show the pill at cursor position with zero values, fading in.
-    package func showInitialPill(at point: NSPoint) {
-        cursorPosition = point
-        let cx = point.x
-        let cy = point.y
-        let vw = bounds.width
+    // MARK: - Launch
 
-        // Position and layout with zeros (no actions — set opacity to 0)
-        CATransaction.instant {
-            for pillLayer in pillLayers { pillLayer.opacity = 0 }
+    /// Grow the arms out of the center with their end marks, over `duration`, and fade the pill in.
+    /// Hidden until then with `hideForDrag()`; a mouse move on the way completes them at once.
+    package func reveal(over duration: CFTimeInterval) {
+        let (cx, cy, gap) = (cursorPosition.x, cursorPosition.y, centerGap)
+        let feet = [(leftFoot, cx - gap - tips.left, 0), (rightFoot, cx + gap - tips.right, 0),
+                    (bottomFoot, 0, cy - gap - tips.bottom), (topFoot, 0, cy + gap - tips.top)]
+        CATransaction.instant { linesLayer.opacity = 1 }
+        if duration > 0 {
+            let arms = linesLayer.path
+            linesLayer.setPath(armsPath(cursor: cursorPosition, tips: (cx, cx, cy, cy)))
+            linesLayer.setPath(arms, duration: duration)
+            for (foot, dx, dy) in feet {
+                guard let path = foot.path else { continue }
+                var toCenter = CGAffineTransform(translationX: dx, y: dy)
+                foot.setPath(path.copy(using: &toCenter))
+                foot.setPath(path, duration: duration)
+            }
         }
-
-        layoutPill(cx: cx, cy: cy, vw: vw, w: 0, h: 0)
-
-        // Fade in
-        CATransaction.animated(duration: DesignTokens.Animation.slow) {
+        CATransaction.animated(duration: duration > 0 ? duration : 0.01) {
+            for (foot, _, _) in feet { foot.opacity = 1 }
+        }
+        CATransaction.animated(duration: DesignTokens.Animation.fast) {
             for pillLayer in pillLayers { pillLayer.opacity = 1 }
         }
     }
@@ -286,150 +309,50 @@ package final class CrosshairView: NSView {
 
     // MARK: - Zoom fallback pill
 
-    private var zoomPillBg: CAShapeLayer?
-    private var zoomPillText: CATextLayer?
-    private var zoomPillWorkItem: DispatchWorkItem?
-    private var zoomPillSize: CGSize = .zero
+    private var zoomPill: ZoomPill?
 
     /// Show a brief zoom level pill near the dimension pill when hint bar is hidden.
     package func showZoomFlash(level: ZoomLevel, at cursor: NSPoint) {
-        zoomPillWorkItem?.cancel()
-        removeZoomPill()
-
-        let text: String
-        switch level {
-        case .one:  text = "x1"
-        case .two:  text = "x2"
-        case .four: text = "x4"
-        }
-
         guard let root = layer else { return }
-        let scale = window?.backingScaleFactor ?? 2.0
-
-        // Create text layer
-        let textAttr = NSAttributedString(string: text, attributes: [
-            .font: PillRenderer.makeDesignFont(size: 12),
-            .foregroundColor: NSColor.white,
-            .kern: DesignTokens.Pill.kerning,
-        ])
-        let textSize = textAttr.size()
-        let padding: CGFloat = 16
-        let pillW = ceil(textSize.width) + padding
-        let pillH = DesignTokens.Pill.height
-        zoomPillSize = CGSize(width: pillW, height: pillH)
-
-        // Position relative to dimension pill
-        let pos = zoomPillPosition(cursor: cursor, pillW: pillW, pillH: pillH)
-
-        // Background layer
-        let bg = CAShapeLayer()
-        bg.fillColor = DesignTokens.Pill.backgroundColor
-        bg.strokeColor = nil
-        bg.frame = CGRect(origin: pos, size: CGSize(width: pillW, height: pillH))
-        bg.path = PillRenderer.squirclePath(
-            rect: CGRect(origin: .zero, size: CGSize(width: pillW, height: pillH)),
-            radius: DesignTokens.Pill.cornerRadius
-        )
-        bg.shadowColor = DesignTokens.Shadow.color
-        bg.shadowOffset = DesignTokens.Shadow.offset
-        bg.shadowRadius = DesignTokens.Shadow.radius
-        bg.shadowOpacity = DesignTokens.Shadow.opacity
-        bg.contentsScale = scale
-        bg.opacity = 0
-        root.addSublayer(bg)
-
-        // Text layer
-        let tl = CATextLayer()
-        tl.contentsScale = scale
-        tl.truncationMode = .none
-        tl.isWrapped = false
-        tl.alignmentMode = .center
-        tl.string = textAttr
-        let textY = round(pos.y + (pillH - ceil(textSize.height)) / 2)
-        tl.frame = CGRect(x: pos.x, y: textY, width: pillW, height: ceil(textSize.height))
-        tl.opacity = 0
-        root.addSublayer(tl)
-
-        self.zoomPillBg = bg
-        self.zoomPillText = tl
-
-        // Fade in
-        CATransaction.animated(duration: DesignTokens.Animation.fast) {
-            bg.opacity = 1
-            tl.opacity = 1
-        }
-
-        // Schedule removal after 0.5s
-        let removeItem = DispatchWorkItem { [weak self] in
-            self?.fadeAndRemoveZoomPill()
-        }
-        zoomPillWorkItem = removeItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: removeItem)
-    }
-
-    /// Update zoom pill position to follow cursor.
-    package func updateZoomPillPosition(cursor: NSPoint) {
-        guard let bg = zoomPillBg, let tl = zoomPillText else { return }
-        let pillW = zoomPillSize.width
-        let pillH = zoomPillSize.height
-        let pos = zoomPillPosition(cursor: cursor, pillW: pillW, pillH: pillH)
-        CATransaction.instant {
-            bg.frame = CGRect(origin: pos, size: CGSize(width: pillW, height: pillH))
-            let textH = tl.frame.height
-            tl.frame = CGRect(x: pos.x, y: round(pos.y + (pillH - textH) / 2), width: pillW, height: textH)
+        zoomPill?.remove()
+        zoomPill = ZoomPill(level: level, parentLayer: root, scale: window?.backingScaleFactor ?? 2) {
+            zoomPillPosition(cursor: cursor, size: $0)
         }
     }
 
-    private func zoomPillPosition(cursor: NSPoint, pillW: CGFloat, pillH: CGFloat) -> CGPoint {
+    /// Beside the dimension pill, on the side away from the cursor.
+    private func zoomPillPosition(cursor: NSPoint, size: CGSize) -> CGPoint {
         let gap: CGFloat = 6
         let dimPillRight = pill.hBgLayer.frame.maxX
         let dimPillLeft = pill.wBgLayer.frame.minX
         var px: CGFloat
-        let py = round(cursor.y - 12 - pillH)
+        let py = round(cursor.y - 12 - size.height)
 
         if pillIsOnLeft {
-            px = round(dimPillLeft - gap - pillW)
+            px = round(dimPillLeft - gap - size.width)
         } else {
             px = round(dimPillRight + gap)
         }
 
         // Clamp to screen
         let vw = bounds.width
-        if px + pillW > vw - 6 { px = round(dimPillLeft - gap - pillW) }
+        if px + size.width > vw - 6 { px = round(dimPillLeft - gap - size.width) }
         if px < 6 { px = round(dimPillRight + gap) }
 
         return CGPoint(x: px, y: py)
     }
 
-    private func fadeAndRemoveZoomPill() {
-        guard let bg = zoomPillBg, let tl = zoomPillText else { return }
-        CATransaction.animated(duration: DesignTokens.Animation.fast) {
-            bg.opacity = 0
-            tl.opacity = 0
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + DesignTokens.Animation.fast) { [weak self] in
-            self?.removeZoomPill()
-        }
-    }
-
-    private func removeZoomPill() {
-        zoomPillBg?.removeFromSuperlayer()
-        zoomPillText?.removeFromSuperlayer()
-        zoomPillBg = nil
-        zoomPillText = nil
-    }
-
     // MARK: - Foot helper
 
-    private func updateFoot(_ foot: CAShapeLayer, edge: EdgeHit?, absorbed: Bool, p1: CGPoint, p2: CGPoint) {
+    private func updateFoot(_ foot: CAShapeLayer, edge: EdgeHit?, absorbed: Bool, glide: CFTimeInterval?, p1: CGPoint, p2: CGPoint) {
         guard edge != nil else {
-            foot.path = nil
+            foot.setPath(nil)
             return
         }
         let path = CGMutablePath()
         path.move(to: p1)
         path.addLine(to: p2)
-        foot.path = path
+        foot.setPath(path, duration: glide)
         foot.strokeColor = absorbed ? absorbedFootColor : lineColor
         foot.lineWidth = absorbed ? 2.0 : 1.0
         foot.compositingFilter = absorbed ? nil : BlendMode.difference

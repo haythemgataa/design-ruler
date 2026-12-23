@@ -179,7 +179,7 @@ private struct Feature: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AssetIcon(command.icon, size: 40)
+            CommandGlyph(command, size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(command.title)
                     .font(.headline)
@@ -236,7 +236,7 @@ private struct OnboardingShortcutRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AssetIcon(command.icon, size: 28)
+            CommandGlyph(command, size: 28)
             SettingLabel(command.title, warning: conflict)
             Spacer(minLength: 12)
             ShortcutRecorder(command: command, conflict: $conflict) { onChange(command) }

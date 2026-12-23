@@ -103,16 +103,9 @@ package final class SelectionOverlay {
         // Stroke sits outside: outset by half line width
         let strokeInset = -rectLayer.lineWidth / 2
 
-        if animated {
-            // Don't disable actions — let CA animate
-            rectLayer.path = CGPath(rect: rect.insetBy(dx: strokeInset, dy: strokeInset), transform: nil)
-            fillLayer.path = CGPath(rect: rect, transform: nil)
-        } else {
-            CATransaction.instant {
-                rectLayer.path = CGPath(rect: rect.insetBy(dx: strokeInset, dy: strokeInset), transform: nil)
-                fillLayer.path = CGPath(rect: rect, transform: nil)
-            }
-        }
+        let duration = animated ? DesignTokens.Animation.standard : nil
+        rectLayer.setPath(CGPath(rect: rect.insetBy(dx: strokeInset, dy: strokeInset), transform: nil), duration: duration)
+        fillLayer.setPath(CGPath(rect: rect, transform: nil), duration: duration)
     }
 
     /// Animate snap to detected edges, then show dimensions pill with slide-down + fade.
@@ -127,12 +120,10 @@ package final class SelectionOverlay {
         // Remove dash pattern for finalized selection
         rectLayer.lineDashPattern = nil
 
-        CATransaction.animated(duration: DesignTokens.Animation.standard) {
-            rect = windowRect
-            let strokeInset = -rectLayer.lineWidth / 2
-            rectLayer.path = CGPath(rect: windowRect.insetBy(dx: strokeInset, dy: strokeInset), transform: nil)
-            fillLayer.path = CGPath(rect: windowRect, transform: nil)
-        }
+        rect = windowRect
+        let strokeInset = -rectLayer.lineWidth / 2
+        rectLayer.setPath(CGPath(rect: windowRect.insetBy(dx: strokeInset, dy: strokeInset), transform: nil), duration: DesignTokens.Animation.standard)
+        fillLayer.setPath(CGPath(rect: windowRect, transform: nil), duration: DesignTokens.Animation.standard)
 
         // Place pill at final position, invisible (no implicit animations)
         setDimensionsText(w: w, h: h)

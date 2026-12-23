@@ -265,20 +265,11 @@ package enum PillRenderer {
 
     /// Apply the standard pill shadow from DesignTokens.
     /// Called automatically by all pill factory methods.
-    private static func applyShadow(to layer: CAShapeLayer) {
+    package static func applyShadow(to layer: CAShapeLayer) {
         layer.shadowColor = DesignTokens.Shadow.color
         layer.shadowOffset = DesignTokens.Shadow.offset
         layer.shadowRadius = DesignTokens.Shadow.radius
         layer.shadowOpacity = DesignTokens.Shadow.opacity
-    }
-
-    /// Apply circle shadow preset for ColorCircleIndicator.
-    /// Visually distinct from pill shadow (lower opacity, different color).
-    package static func applyCircleShadow(to layer: CALayer) {
-        layer.shadowColor = CGColor(gray: 0, alpha: 1.0)
-        layer.shadowOffset = CGSize(width: 0, height: -1)
-        layer.shadowRadius = 3
-        layer.shadowOpacity = 0.25
     }
 
     // MARK: - Private helpers
