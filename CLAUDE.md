@@ -2,6 +2,7 @@
 
 Complete guide for building and maintaining this macOS pixel inspector, a menu bar app.
 Named Design Ruler until 0.2.3, when it was also a Raycast extension; git history has both.
+It needs macOS 26 or later: its look is built on Liquid Glass.
 
 ---
 
@@ -129,6 +130,10 @@ Scripts (scripts/)
   own (`swift build --package-path Core`). The app only sees its `public`/`open` API: the two
   coordinators, and what onboarding draws the overlay with (`OverlayStyle`, `BarrelScale`, `SnapLine`,
   easing).
+- **macOS 26 and later only**: the deployment target is 26.0, in `project.yml` (which the built
+  app's `LSMinimumSystemVersion` and the appcast follow) and in `Core/Package.swift` (`"26.0"` as a
+  string: `.v26` needs tools version 6.2). No availability checks and no fallbacks for older systems.
+  The one check for a newer system is `MenuBarController`'s, for macOS 27 (section 17).
 - **Sessions inside a running app**: an overlay session starts and ends without touching the app's
   life. `run()` returns right away; ESC ends the session and the app stays in the menu bar.
 - Shared base classes: `OverlayCoordinator` (lifecycle) and `OverlayWindow` (window setup).
@@ -182,8 +187,8 @@ shadow, with the clipped content layer as a sublayer.
 Remove debug logging entirely instead of gating with `#if DEBUG`.
 
 ### NO configure() Before setMode() on HintBarView
-`HintBarView.setMode()` must be called BEFORE `configure()`. Calling
-`configure()` first instantiates the wrong SwiftUI content views.
+`HintBarView.setMode()` must be called BEFORE `configure()`. The mode decides how wide the bar
+is, and `configure()` samples the screenshot behind that width to pick the light or dark glass.
 
 ---
 
@@ -240,10 +245,12 @@ Creating fullscreen windows steals focus — title bars gray out. Fix:
 ```
 
 `ScreenCapture.captureScreens(_:)` captures every screen concurrently in a detached task, waiting
-at most 5s for the whole batch. On macOS 15.2+ it captures each screen's rect with
+at most 5s for the whole batch. It captures each screen's rect with
 `SCScreenshotManager.captureImage(in:)`, which matches `screencapture`: window shadows and the menu
-bar's backdrop included, cursor left out. macOS 14 to 15.1 fall back to a display filter (one
-`SCShareableContent` query), which drops them. There is no warmup capture: it only doubled the work.
+bar's backdrop included, cursor left out. There is no warmup capture: it only doubled the work.
+`captureScreenshot(rect:configuration:)` (new in macOS 26) returns the same bytes but takes about
+35ms a screen where `captureImage(in:)` takes about 5ms once the process has captured before (the
+first capture is 40-80ms either way, measured on macOS 27). Its use would be an HDR image.
 
 The cursor screen gets the hint bar; other screens get `hideHintBar: true`.
 
@@ -565,9 +572,9 @@ shadow, with the clipped content layer as a sublayer.
 ## 10. Hint Bar Behavior
 
 ### Layout
-- Glass panel with adaptive brightness sampling (dark/light mode aware)
-- macOS 26+: liquid glass morph via SwiftUI `GlassEffectContainer`
-- Older macOS: `NSVisualEffectView` fallback
+- Liquid Glass with adaptive brightness sampling (dark/light mode aware)
+- One SwiftUI view, `HintBarGlassRoot`, in an `NSHostingView`: its `GlassEffectContainer` morphs
+  the expanded bar into the two collapsed ones
 - Keycaps drawn with NSBezierPath (arrows, shift, space, tab, escape)
 
 ### States
@@ -588,9 +595,8 @@ shadow, with the clipped content layer as a sublayer.
 ### Critical Setup Order
 `HintBarView.setMode()` MUST be called BEFORE `configure()`.
 `OverlayWindow.setupHintBar()` enforces this order automatically.
-On the pre-macOS 26 fallback path, `init` builds the collapsed left panel for the
-default (Measure) mode and that view type doesn't follow `state.mode`, so
-`setMode()` swaps it for the mode's content.
+The SwiftUI content follows `state.mode` by itself; what needs the order is `configure()`, which
+measures the bar for the mode it has and samples the screenshot behind that width.
 
 ### Preference
 - Show Hint Bar (on by default): `AppPreferences.showHintBar`. The app passes the inverse as the
@@ -890,8 +896,8 @@ Session guards prevent overlapping invocations:
 - `setActive(true/false)` re-applies the same icon (there is no active variant)
 - `anySessionActive` guard before `setActive(true)` prevents stuck icon
 - Menu items have no images: macOS 27 hides them unless `preferredImageVisibility = .visible`
-  (macOS 27 SDK only), and Measure's symbol (`guidepoint.vertical.numbers`) didn't exist before
-  macOS 26. Check new SF Symbols against macOS 14 in
+  (macOS 27 SDK only). Check that a new SF Symbol exists on macOS 26.0 (year 2025 or earlier; 2025.1
+  is already macOS 26.1) in
   `/System/Library/CoreServices/CoreGlyphs.bundle/Contents/Resources/name_availability.plist`
 - AppKit adds a gear to any item titled "Settings…" (or "Preferences…") by itself, whatever the SDK,
   and it shifts that title out of line. Setting `image = nil` doesn't help (AppKit assigns it later)
@@ -906,11 +912,10 @@ Session guards prevent overlapping invocations:
 - The app icon is a loupe rendered in Blender (sources outside the repo, in `~/Pictures/Graticule
   Icon`). **Blueprint** marks the 0.x beta, in light and dark; **Ceramic** (light) and **Graphite**
   (dark) take over at 1.0. A Dock and Finder icon that follows dark mode needs an Icon Composer file
-  and macOS 26+
 - Three renders per variant, with less detail as it shrinks: large from 128px up, small at 32 and
   64px, tiny at 16px. `scripts/make-app-icon.swift <large> <small> <tiny>
   App/Resources/Assets.xcassets` cuts them to the macOS tile, adds the shadow and writes
-  `AppIcon.appiconset`, `GraticuleIcon` and `GraticuleIconSmall`. macOS 26+ takes the tile as a native
+  `AppIcon.appiconset`, `GraticuleIcon` and `GraticuleIconSmall`. macOS takes the tile as a native
   icon (no gray plate around it)
 - `MenuBarIcon` is a hand-written SVG template: ring, one-piece ruled bar, hairline. It's 21pt, an odd
   size, so the centered 1pt hairline falls on whole pixels at 1x. A bar split by the hairline reads as
@@ -1046,15 +1051,16 @@ Session guards prevent overlapping invocations:
   - `ci.yml`: push to `main` / PR / manual → `xcodegen generate` with
     `git diff --exit-code` on the committed project and `Info.plist`, ad-hoc signed
     Release build with hardened runtime off and `-disableAutomaticPackageResolution` (checks
-    `CFBundleVersion` is stamped, `codesign --verify`, `check-library-validation.sh`), test DMG
+    `CFBundleVersion` is stamped and `LSMinimumSystemVersion` is there, `codesign --verify`,
+    `check-library-validation.sh`), test DMG
     uploaded as a 14-day artifact, then a launch smoke test of the app copied out of the DMG.
     Needs no secrets
   - `build-release.yml`: a `vX.Y.Z` tag (three numbers: milestone tags like `v1.2` don't
     match) → draft release. With all six Developer ID secrets: archive, sign, notarize, staple,
     `Graticule-X.Y.Z.dmg`. Without them: the ci.yml-style ad-hoc build (hardened runtime off),
     `Graticule-X.Y.Z-unsigned.dmg`, and install notes ahead of the change list.
-    Both paths build with `-disableAutomaticPackageResolution` and check the bundle's version
-    and build number, `codesign --verify` and library validation. The change list comes from
+    Both paths build with `-disableAutomaticPackageResolution` and check the bundle's version,
+    build number and minimum system, `codesign --verify` and library validation. The change list comes from
     GitHub's generate-notes API, starting at the previous `vX.Y.Z` tag, rewritten to "Title (#N)"
     (no author credits, no New Contributors; no compare link on a first release) and sorted:
     features, then fixes, then the rest, by the PR title's conventional-commit prefix (`feat`,
@@ -1066,7 +1072,10 @@ Session guards prevent overlapping invocations:
     Sparkle's tools come from the release archive of the framework's version (`SPARKLE_VERSION`),
     checked against `SPARKLE_SHA256` before extraction (`sign_update` is only ad-hoc signed, so
     the hash is the only check). Bump both with the framework. The signature is checked as 88
-    characters of base64 before it goes into `$GITHUB_ENV`
+    characters of base64 before it goes into `$GITHUB_ENV`. The appcast's
+    `sparkle:minimumSystemVersion` is the `LSMinimumSystemVersion` of the app in the DMG (Xcode
+    writes it from the deployment target), so Sparkle never offers a release to a Mac it won't
+    run on, and the number is only typed in `project.yml` and `Core/Package.swift`
 - Unsigned test DMGs: macOS blocks them on first open — Privacy & Security → Open Anyway, or
   `xattr -dr com.apple.quarantine "/Applications/Graticule.app"`. Screen Recording must be
   re-granted per build (ad-hoc signature changes every build): the old entry in Privacy & Security
@@ -1144,11 +1153,10 @@ Bugs encountered and fixed — avoid re-introducing these:
   called once at init doesn't survive library observer changes. Use
   `NSMenuDelegate.menuNeedsUpdate` to re-apply shortcuts on every menu open.
 
-- **Building with an SDK older than macOS 26**: `HintBarView` / `HintBarContent` use
-  `NSGlassEffectView`, `GlassEffectContainer` and `.glassEffect`. `#available(macOS 26.0, *)`
-  only guards at runtime; compiling still needs the macOS 26 SDK (Xcode 26). CI and release
-  jobs run on `macos-26` — the `macos-15` image defaults to Xcode 16.4 and fails with
-  "cannot find 'NSGlassEffectView' in scope".
+- **Building with an SDK older than macOS 26**: the deployment target is macOS 26 and the hint
+  bar uses `GlassEffectContainer` and `.glassEffect`, so the build needs the macOS 26 SDK
+  (Xcode 26) or later. CI and release jobs run on `macos-26`. `update-appcast.yml` builds nothing
+  and runs on `macos-15`, whose Xcode 16.4 couldn't.
 
 - **Ad-hoc signing with hardened runtime on**: dyld's library validation only loads
   frameworks signed with the app's own Team ID, and ad-hoc code has none ("not set" never
@@ -1312,7 +1320,7 @@ Bugs encountered and fixed — avoid re-introducing these:
 - **Display-filter screenshots drop window shadows**: `SCContentFilter(display:…)` with
   `SCScreenshotManager.captureImage(contentFilter:configuration:)` leaves out window shadows and
   the menu bar's backdrop on macOS 26/27, although `ignoreShadowsDisplay` defaults to false, so the
-  frozen overlay showed windows without shadows. `captureImage(in:)` (macOS 15.2+) matches
+  frozen overlay showed windows without shadows. `captureImage(in:)` matches
   `screencapture` pixel for pixel, still without the cursor, and is faster (~60ms vs ~170ms cold).
   Shadows are in the capture now. The scan passes through them (section 6): a drag around a window
   snaps to the window, not to its shadow.
@@ -1380,10 +1388,12 @@ Bugs encountered and fixed — avoid re-introducing these:
 
 - **Leading padding on Settings Form footers**: built against the macOS 26+ SDK, grouped Form
   footers already line up with the section header and the rows' titles, so extra padding pushes
-  them in. SwiftUI picks Form metrics by the SDK the binary was built with: a SwiftPM-built preview
-  binary is stamped SDK 14.0 and draws footers flush with the cards. Stamp the release SDK first
-  (`vtool -set-build-version macos 14.0 26.5 -replace`, then re-sign ad hoc) before judging layout
-  from such a binary.
+  them in. SwiftUI picks Form metrics by the SDK the binary says it was built with, and SwiftPM
+  writes its package's deployment target there, whatever Xcode built it (`vtool -show-build`:
+  `sdk 26.0` for a package on `.macOS("26.0")`). A preview binary from a package with an older
+  platform draws footers flush with the cards. Give a preview package the app's platform, or stamp
+  the release SDK (`vtool -set-build-version macos 26.0 26.5 -replace`, then re-sign ad hoc),
+  before judging layout from its binary.
 
 ---
 
@@ -1393,7 +1403,7 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] Launches on the screen where cursor is (not always main)
 - [ ] No visible focus steal (capture-before-window works)
 - [ ] Screenshot is crisp (Retina)
-- [ ] Window shadows and the menu bar look the same in the overlay as on screen (macOS 15.2+)
+- [ ] Window shadows and the menu bar look the same in the overlay as on screen
 - [ ] Crosshair visible on both light and dark backgrounds
 - [ ] Lines extend to edges or screen boundaries in all 4 directions
 - [ ] Cross-foot marks only at detected edges
@@ -1457,7 +1467,8 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] Zoom is per-screen; leaving a screen closes that window's lens
 - [ ] The zoom's level shows under the lens; the hint bar's Z keycap flashes it on each Z press
 - [ ] Nothing outside the lens scales or moves when zooming
-- [ ] Hint bar expanded → collapsed after 3s
+- [ ] Hint bar expanded → collapsed after 3s: the glass morphs from one bar into two, with the tool's
+  own keycaps (arrows and Shift for Measure, Tab and Space for Alignment Guides)
 - [ ] Hint bar at bottom, shifts to top when cursor near bottom
 - [ ] Hint bar clears MacBook notch when at top
 - [ ] Show Hint Bar preference works (both commands), on by default
@@ -1469,7 +1480,6 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] `kill <pid>` quits the app during a session and between sessions
 - [ ] Without Screen Recording permission, no black overlay appears: the onboarding window
   shows its Screen Recording page
-- [ ] macOS 14/15: Alignment Guides collapsed hint bar shows Tab/Space keycaps, not arrows
 - [ ] Measure opens on the real W × H under the cursor, without moving the mouse
 - [ ] Pill animates smoothly when flipping sides near edges
 - [ ] Hint bar slides (not jumps) when swapping top/bottom
@@ -1480,7 +1490,6 @@ Bugs encountered and fixed — avoid re-introducing these:
   or Z shows the live tool at once; a click mid-launch places exactly one guide
 - [ ] Neither freezes the overlay on the built-in display (hint bar on and off)
 - [ ] Skipped with Reduce Motion: crosshair and pill, or guide and pill, right away
-- [ ] macOS 14/15: collapsed hint bar panels slide in from the expanded bar's edges
 
 ### Onboarding
 - [ ] Fresh install (`defaults delete cv.haythem.graticule`, `tccutil reset ScreenCapture
@@ -1507,7 +1516,7 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] Menu bar icon appears on launch (no Dock icon, no Cmd+Tab entry)
 - [ ] Clicking menu bar icon shows dropdown with Measure, Alignment Guides, Settings, Quit
 - [ ] Clicking Measure/Guides in dropdown launches overlay
-- [ ] Menu bar dropdown items show no icons (macOS 14 through 27), Settings… included, with every
+- [ ] Menu bar dropdown items show no icons (macOS 26 and 27), Settings… included, with every
   title aligned
 - [ ] ESC exits overlay but app stays running (menu bar icon still visible)
 - [ ] Second overlay session launches cleanly after ESC (no residual state)
