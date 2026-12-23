@@ -26,7 +26,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private func setupButton() {
         guard let button = statusItem.button else { return }
         let image = NSImage(named: "MenuBarIcon")
-        image?.size = NSSize(width: 22, height: 22)
         image?.isTemplate = true
         button.image = image
         button.toolTip = "Graticule"
@@ -38,7 +37,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let button = self?.statusItem.button else { return }
             let image = NSImage(named: "MenuBarIcon")
-            image?.size = NSSize(width: 22, height: 22)
             image?.isTemplate = true
             button.image = image
         }

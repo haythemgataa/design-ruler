@@ -106,6 +106,7 @@ Scripts (scripts/)
   ├─ install-xcodegen.sh           — XcodeGen pinned by SHA-256, for ci.yml and for regenerating the project
   ├─ check-library-validation.sh   — fails if dyld would refuse an embedded framework at launch
   ├─ generate-appcast.sh           — Sparkle appcast.xml generation from env vars
+  ├─ make-app-icon.swift           — app icon and in-app icons from the three square Blender renders
   └─ assets/dmg-background.png     — 1200×864 branded DMG background (600×432 window)
 ```
 
@@ -774,6 +775,20 @@ Session guards prevent overlapping invocations:
 - `NSMenuDelegate`: `menuNeedsUpdate` refreshes shortcut display, `menuWillOpen`/`menuDidClose`
   disable/enable global hotkeys during menu tracking
 
+### Icons
+- The app icon is a loupe rendered in Blender (sources outside the repo, in `~/Pictures/Graticule
+  Icon`). **Blueprint** marks the 0.x beta, in light and dark; **Ceramic** (light) and **Graphite**
+  (dark) take over at 1.0. A Dock and Finder icon that follows dark mode needs an Icon Composer file
+  and macOS 26+
+- Three renders per variant, with less detail as it shrinks: large from 128px up, small at 32 and
+  64px, tiny at 16px. `scripts/make-app-icon.swift <large> <small> <tiny>
+  App/Resources/Assets.xcassets` cuts them to the macOS tile, adds the shadow and writes
+  `AppIcon.appiconset`, `GraticuleIcon` and `GraticuleIconSmall`. macOS 26+ takes the tile as a native
+  icon (no gray plate around it)
+- `MenuBarIcon` is a hand-written SVG template: ring, one-piece ruled bar, hairline. It's 21pt, an odd
+  size, so the centered 1pt hairline falls on whole pixels at 1x. A bar split by the hairline reads as
+  a face
+
 ### Settings (SettingsView + SettingsComponents + SettingsWindowController)
 - Classic preferences toolbar tabs: General (`gearshape`), Measure (`ruler`), Alignment
   (`rectangle.split.3x1`). `SettingsTabViewController` (`NSTabViewController`,
@@ -789,11 +804,11 @@ Session guards prevent overlapping invocations:
   The hosting controllers use `sizingOptions = .standardBounds`: `fittingSize` needs the intrinsic
   size (`[]` makes it zero), and `.preferredContentSize` breaks the animation (section 18)
 - Every tab opens with a `PaneHeader` card: a 32pt icon, title, a line or two about it, and an
-  optional trailing control. The icons are the `GraticuleIcon` / `MeasureIcon` /
-  `AlignmentGuidesIcon` image sets in `Assets.xcassets`, 256px with a
-  dark-appearance variant, so they follow light/dark. Drawn with `AssetIcon`
-  (Settings and onboarding), never a resized `Image` (section 18). The app icon in General is
-  `GraticuleIcon`, not `NSApp.applicationIconImage` (which has no dark variant)
+  optional trailing control. The icons are image sets in `Assets.xcassets`, 256px, drawn with
+  `AssetIcon` (Settings and onboarding), never a resized `Image` (section 18). `MeasureIcon` and
+  `AlignmentGuidesIcon` have a dark-appearance variant. The app's is `GraticuleIconSmall` up to about
+  40pt and `GraticuleIcon` above, not `NSApp.applicationIconImage`: that one carries the tile's
+  margin and shadow
 - General: header (name with a Beta badge for 0.x versions, "Version X (build)", Check for
   Updates…), Launch at Login, Show Hint Bar, auto-update toggle, footer (copyright, View on GitHub)
 - Measure: header, Keyboard Shortcut row (recorder, footer on toggle-off / cross-switch), Measurements
@@ -1166,6 +1181,10 @@ Bugs encountered and fixed — avoid re-introducing these:
   `.interpolation(.high)` doesn't change it. `AssetIcon` draws each icon once at its exact pixel size
   with Core Graphics' high-quality interpolation (as good as a box-filtered export), per display
   scale and light/dark, and caches it. No per-size exports needed.
+
+- **Exporting small icon sizes with Core Graphics scaling**: drawing a 512px render into 14-26px with
+  `.high` interpolation blurs it and shifts it by up to a pixel. `make-app-icon.swift` composes at
+  1024px and averages whole blocks instead, which matches a proper export.
 
 - **Previewing a Screen Recording flow from a shell**: an app binary started directly from a
   terminal (or an agent's shell) has that process as its TCC "responsible process", so it inherits
