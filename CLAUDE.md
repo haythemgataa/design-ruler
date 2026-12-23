@@ -43,7 +43,7 @@ App (App/) — the menu bar app
   ├─ Onboarding/
   │   ├─ OnboardingWindowController.swift — OnboardingModel (pages, permission state) + first-launch window, relaunch
   │   ├─ OnboardingView.swift      — page layout: artwork, title, message, controls, page dots + primary button
-  │   └─ OnboardingArtwork.swift   — DotGrid (ripple), Welcome / Permission / MenuBar artwork, MeasurePill
+  │   └─ OnboardingArtwork.swift   — Graticule (polar grid, ripple), Welcome / Permission / MenuBar artwork, MeasurePill
   ├─ Support/
   │   ├─ CommandGlyph.swift        — the two tools' icons, drawn in SwiftUI
   │   ├─ AppBuild.swift            — version, build, beta flag, canAutoUpdate (Developer ID Team ID present)
@@ -79,7 +79,7 @@ Core (Core/) — GraticuleCore, a local Swift package with no dependencies (open
       │   ├─ GuideLineManager.swift     — preview line, placed lines, hover detection
       │   ├─ GuideLine.swift            — line rendering, position pills (via PillRenderer)
       │   ├─ GuideLineStyle.swift       — 5 color presets (dynamic, red, green, orange, blue)
-      │   └─ ColorRingIndicator.swift — the 5 colors as a ring around the cursor, auto-hide
+      │   └─ ColorRingIndicator.swift — the 5 colors as a ring that turns around the cursor, auto-hide
       ├─ Launch/
       │   ├─ LaunchAnimation.swift      — base for a tool's launch animation: timeline, hand-over, shared drawing, easings
       │   ├─ BarrelLaunch.swift         — Measure: a scale unrolls and slides onto the edges
@@ -89,6 +89,8 @@ Core (Core/) — GraticuleCore, a local Swift package with no dependencies (open
           ├─ HintBarView.swift          — glass hint bar, slide animation, expand/collapse
           ├─ HintBarContent.swift       — SwiftUI keycap layouts, HintBarTextStyle
           ├─ ZoomPill.swift             — zoom level pill, while the hint bar is hidden
+          ├─ OverlayStyle.swift         — public: the pill font and guide colors, for the app's pictures of the overlay
+          ├─ Easing.swift               — public: phase() and the easing curves
           ├─ DesignTokens.swift         — centralized colors, radii, durations, BlendMode
           └─ TransactionHelpers.swift   — CATransaction.instant{} and .animated{}, CAShapeLayer.setPath (path morphs)
 
@@ -112,13 +114,15 @@ Scripts (scripts/)
   ├─ check-library-validation.sh   — fails if dyld would refuse an embedded framework at launch
   ├─ generate-appcast.sh           — Sparkle appcast.xml generation from env vars
   ├─ make-app-icon.swift           — app icon and in-app icons from the three square Blender renders
+  ├─ make-art.swift                — draws the DMG background and the README banners
   └─ assets/dmg-background.png     — 1200×864 branded DMG background (600×432 window)
 ```
 
 ### Key Design Principles
 - **App and core**: `GraticuleCore` holds all overlay/detection/rendering code and builds on its
   own (`swift build --package-path Core`). The app only sees its `public`/`open` API: the two
-  coordinators.
+  coordinators, and what onboarding draws the overlay with (`OverlayStyle`, `BarrelScale`, `SnapLine`,
+  easing).
 - **Sessions inside a running app**: an overlay session starts and ends without touching the app's
   life. `run()` returns right away; ESC ends the session and the app stays in the menu bar.
 - Shared base classes: `OverlayCoordinator` (lifecycle) and `OverlayWindow` (window setup).
@@ -603,8 +607,18 @@ lines cancel out. A removed guide opens at the click and its halves run off the 
 `guidePart` 0.22s easeIn). A pan or zoom ends a running draw-out at once.
 
 ### Color Ring (ColorRingIndicator)
-Five segments around the cursor, the current one thicker, each with a dark edge. Fades and scales in,
-follows the cursor, hides after 1.1s; then `onHidden` brings the position pill back.
+Five segments around the cursor that turn like the loupe's bezel: the current color is always where the
+guide crosses the ring (up for a vertical guide, right for a horizontal one, the other end near a screen
+edge), thicker, so segment and guide read as one stroke. The first Space fans the segments out of the
+guide (0.32s), each further one turns the ring one click with a slight overshoot (0.26s), Tab turns it
+with the guide. It follows the cursor and folds back into the guide after 1.1s (0.2s); then `onHidden`
+brings the position pill back.
+- The dynamic segment is the guide's own white line under the same difference blend, so it's black or white
+  by what's behind it. It has its own turned layer with the filter: a turned layer is composited as a group,
+  so a filter inside it only sees the group
+- Where the guide crosses the dynamic segment both invert and would cancel out: a dash pattern leaves the
+  guide's 1pt open, with `lineDashPhase` keeping it centered while the segment grows
+- With Reduce Motion it only fades
 
 ### Zoom Transform (OverlayWindow)
 `contentLayer.transform` animates over `DesignTokens.Animation.zoom` (0.25s
@@ -865,14 +879,12 @@ Session guards prevent overlapping invocations:
 - 480×548 window, `[.titled, .closable, .fullSizeContentView]`, transparent title bar, hidden title,
   close button only, movable by its background. The hosting controller has `sizingOptions = []` and
   the window sets its content size: the default options add the title bar to the SwiftUI frame
-- Pages (`OnboardingModel.Page`), each: artwork in a 480×264 area on a 12pt dot grid, title, message,
+- Pages (`OnboardingModel.Page`), each: artwork in a 480×264 area on the loupe's polar grid, title, message,
   controls, then page dots and one primary button (Return):
-  1. **Welcome** — the app icon measured and lined up as the overlay does it: a dashed selection is
-     dragged out past it, snaps to its edges (solid) and the "96 × 96" pill slides down 4pt; then a
-     blue vertical guide slides in from the left and an orange horizontal one drops from the top, each
-     with its position pill counting (`MovingGuide` is `Animatable`) until placed, when the pill fades
-     (placed lines have none). Lines sit on whole points over the selection's stroke, outside the
-     icon (a half-point offset blurs them at 1x). ~4s; installer-style pills, leading zeros dimmed.
+  1. **Welcome** — the app icon measured and lined up with the tools' own launch animations: Barrel
+     unrolls under it and beside it and slides onto its edges, leaving dimension lines and the "96 × 96"
+     pill, then Snap turns scattered lines into a blue guide along its left side and an orange one along
+     its bottom. The motion comes from the overlay (`BarrelScale`, `SnapLine`), a little slower. ~4s.
      Below the text, Measure and Alignment Guides stacked, each a 40pt icon, name and one line
   2. **Screen Recording** — a mock System Settings list whose Graticule switch follows the real
      permission, with a pointer nudging toward it. Open System Settings calls
@@ -888,11 +900,12 @@ Session guards prevent overlapping invocations:
 - `.permission` mode (`show(.permission)`): the Screen Recording page alone, no dots, Done once granted.
   If onboarding is open, `show(.permission)` brings it front and leaves the welcome page for it
 - Permission is polled every second (0.5s tolerance) while the window is open, which also covers
-  coming back from System Settings; turning on sends a green ripple across the dots from the switch.
+  coming back from System Settings; turning on sends a green ripple along the grid from the switch.
   The welcome page opens with a blue one
-- `DotGrid` draws its ~900 dots once; a ripple adds a TimelineView + Canvas that draws only the lit
-  dots, grouped into 8 strengths (a handful of fills per frame), and goes away when it ends. Reduce
-  Motion skips ripples, the welcome sequence and the pointer's nudge, and makes page changes cross-fades
+- `Graticule` is the polar grid, centered on what the page is about (the icon, the switch, the status
+  item) and gliding there between pages. A ripple strokes the same grid in a color through a moving
+  radial mask, and goes away when it ends. Reduce Motion skips ripples, the welcome sequence and the
+  pointer's nudge, and makes page changes cross-fades
 - The Screen Recording pointer is the system arrow (`NSCursor.arrow.image`, placed by its hot spot);
   it leaves the view tree once the permission is on, which ends its `repeatForever` nudge
 - Page change: the old page fades out in 0.12s, the new one springs in 0.1s later (no overlapping text)
@@ -918,6 +931,9 @@ Session guards prevent overlapping invocations:
 ### Distribution (CI/CD)
 - Code-signed with Developer ID Application (Hardened Runtime, empty entitlements)
 - Notarized via `notarytool submit --wait` (credentials passed inline) + `stapler staple` on the DMG
+- The DMG background comes from `scripts/make-art.swift`: the distance between the two icons dimensioned
+  (it is 300pt), a scale from the app to the folder. Finder writes the icons' names over it, so the
+  ground under them stays light and empty. Run the script again after changing the app icon
 - DMG built by `scripts/create-dmg.sh` (wraps `create-dmg`): stages only the `.app`, branded
   1200x864 background tagged 144 DPI, app icon + /Applications alias. Then it mounts the DMG and
   fails unless the app inside passes `codesign --verify --deep` (not `--strict`: it rejects the
@@ -1270,7 +1286,9 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] Tab toggles vertical ↔ horizontal
 - [ ] Click places guide line with position pill
 - [ ] Spacebar cycles through 5 color presets
-- [ ] Color ring appears around the cursor, follows it and hides; the position pill comes back
+- [ ] Color ring fans out of the guide, the current color on the guide; Space turns it one click, Tab turns
+  it with the guide; it folds away and the position pill comes back. The dynamic segment is black on light
+  and white on dark, both across an edge, and the guide shows through it without a gap
 - [ ] Hover placed line: red+dashed, "Remove" pill, pointing hand cursor
 - [ ] A click grows the guide out of the cursor (dynamic color included: no blink); clicking a hovered
   guide opens it at the click, both halves run off the screen

@@ -1,130 +1,149 @@
+import GraticuleCore
 import KeyboardShortcuts
 import SwiftUI
 
-// Artwork for the onboarding pages, in the installer's style (scripts/assets/dmg-background.png):
-// a dotted canvas, light wireframe UI, guide lines and measurement pills. Each piece is laid out
-// in the 480×264 artwork area, on the 12pt dot grid.
+// Artwork for the onboarding pages, drawn like the overlay and the app icon: thin lines on the loupe's
+// polar grid. Each piece is laid out in the 480×264 artwork area.
 
-/// A ripple across the dot grid, from `origin` (in the artwork's coordinates).
+/// A ring of light running outward along the grid, from `origin` (in the artwork's coordinates).
 struct Ripple: Equatable {
     var origin: CGPoint
     var tint: Color
     var start = Date()
 }
 
-/// Dots on a 12pt grid, drawn once. A ripple tints and grows the dots as its front passes, like the
-/// overlay's launch wave: only the lit dots redraw, and only while it runs.
-struct DotGrid: View {
+/// The polar grid the loupe stands on in the app icon, centered on what the page is about. A ripple
+/// lights its lines as it passes.
+struct Graticule: View {
+    var center: CGPoint
     var ripple: Ripple?
 
-    @State private var isRippling = false
+    @State private var progress: CGFloat = 1
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let spacing: CGFloat = 12
     private static let duration: TimeInterval = 1.4
-    private static let band: CGFloat = 54
-    /// Lit dots are grouped into this many strengths, so a frame is a handful of fills.
-    private static let levels = 8
 
     var body: some View {
         ZStack {
-            Canvas { context, size in
-                var dots = Path()
-                Self.forEachDot(in: size) { dots.addEllipse(in: CGRect(x: $0.x - 0.75, y: $0.y - 0.75, width: 1.5, height: 1.5)) }
-                context.fill(dots, with: .color(.primary.opacity(0.16)))
-            }
-            if isRippling, let ripple {
-                TimelineView(.animation) { timeline in
-                    Canvas { context, size in
-                        Self.drawRipple(ripple, in: context, size: size, at: timeline.date)
-                    }
-                }
+            PolarGrid(center: center)
+                .stroke(Color.primary.opacity(0.09), lineWidth: 0.5)
+            if let ripple, progress < 1 {
+                PolarGrid(center: ripple.origin)
+                    .stroke(ripple.tint, lineWidth: 1)
+                    .mask { RippleBand(origin: ripple.origin, progress: progress) }
             }
         }
+        .mask { FadeOut(center: center) }
         .task(id: ripple?.start) {
             guard ripple != nil, !reduceMotion else { return }
-            isRippling = true
-            try? await Task.sleep(for: .seconds(Self.duration))
-            isRippling = false
+            progress = 0
+            withAnimation(.timingCurve(0.2, 0.7, 0.3, 1, duration: Self.duration)) { progress = 1 }
         }
     }
+}
 
-    private static func forEachDot(in size: CGSize, _ body: (CGPoint) -> Void) {
-        for row in 0...Int(size.height / spacing) {
-            for column in 0...Int(size.width / spacing) {
-                body(CGPoint(x: CGFloat(column) * spacing, y: CGFloat(row) * spacing))
-            }
-        }
+/// Rings every 24pt and a spoke every 15°, the first ones left out near the center where they crowd.
+private struct PolarGrid: Shape {
+    var center: CGPoint
+
+    var animatableData: CGPoint.AnimatableData {
+        get { center.animatableData }
+        set { center.animatableData = newValue }
     }
 
-    /// The front eases out from the origin to the farthest corner, fading as it goes.
-    private static func drawRipple(_ ripple: Ripple, in context: GraphicsContext, size: CGSize, at date: Date) {
-        let t = min(max(date.timeIntervalSince(ripple.start) / duration, 0), 1)
-        let reach = [CGPoint.zero, CGPoint(x: size.width, y: 0), CGPoint(x: 0, y: size.height),
-                     CGPoint(x: size.width, y: size.height)]
-            .map { hypot($0.x - ripple.origin.x, $0.y - ripple.origin.y) }.max() ?? 0
-        let front = (1 - pow(1 - t, 3)) * reach
-        let fade = 1 - t
+    func path(in rect: CGRect) -> Path {
+        let reach = hypot(rect.width, rect.height)
+        var path = Path()
+        for radius in stride(from: CGFloat(24), through: reach, by: 24) {
+            path.addEllipse(in: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+        }
+        for i in 0..<24 {
+            let angle = CGFloat(i) * .pi / 12, start: CGFloat = i % 6 == 0 ? 24 : i % 2 == 0 ? 48 : 96
+            path.move(to: CGPoint(x: center.x + cos(angle) * start, y: center.y + sin(angle) * start))
+            path.addLine(to: CGPoint(x: center.x + cos(angle) * reach, y: center.y + sin(angle) * reach))
+        }
+        return path
+    }
+}
 
-        var paths = Array(repeating: Path(), count: levels)
-        forEachDot(in: size) { point in
-            let behind = (front - hypot(point.x - ripple.origin.x, point.y - ripple.origin.y)) / band
-            guard behind > 0, behind < 1 else { return }
-            let level = min(Int((1 - behind) * (1 - behind) * fade * Double(levels)), levels - 1)
-            let radius = 0.75 + 1.25 * strength(level)
-            paths[level].addEllipse(in: CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2))
-        }
-        for (level, path) in paths.enumerated() where !path.isEmpty {
-            context.fill(path, with: .color(ripple.tint.opacity(0.9 * strength(level))))
-        }
+/// The grid is strongest around its center.
+private struct FadeOut: View, Animatable {
+    var center: CGPoint
+
+    var animatableData: CGPoint.AnimatableData {
+        get { center.animatableData }
+        set { center.animatableData = newValue }
     }
 
-    private static func strength(_ level: Int) -> Double { (Double(level) + 0.5) / Double(levels) }
+    var body: some View {
+        RadialGradient(colors: [.black, .black.opacity(0.75), .clear],
+                       center: UnitPoint(x: center.x / OnboardingLayout.width, y: center.y / OnboardingLayout.artworkHeight),
+                       startRadius: 40, endRadius: 270)
+    }
+}
+
+/// The lit band of a ripple, fading as it runs outward.
+private struct RippleBand: View, Animatable {
+    let origin: CGPoint
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let reach: CGFloat = 340, width: CGFloat = 90, front = progress * (reach + width)
+        let stop = { (radius: CGFloat) in min(1, max(0, radius / reach)) }
+        RadialGradient(stops: [.init(color: .clear, location: stop(front - width)), .init(color: .black, location: stop(front)),
+                               .init(color: .clear, location: stop(front + 1))],
+                       center: UnitPoint(x: origin.x / OnboardingLayout.width, y: origin.y / OnboardingLayout.artworkHeight),
+                       startRadius: 0, endRadius: reach)
+            .opacity(1 - progress)
+    }
 }
 
 // MARK: - Welcome
 
-/// The app icon, measured and lined up the way the overlay does it: a selection is dragged out
-/// around it and snaps to its edges with its size, then a vertical guide slides in from the left and
-/// a horizontal one drops in from the top, each with its position pill until it's placed.
+/// The app icon, measured and lined up with the two tools' own launch animations: a scale unrolls along
+/// two of its sides and slides onto its edges, leaving dimension lines as on a technical drawing, then
+/// scattered lines snap into a guide along its left side and another along its bottom.
 struct WelcomeArtwork: View {
-    /// On the dot grid: a 96pt icon centered in the artwork has its edges on grid lines.
-    static let iconCenter = CGPoint(x: 240, y: 132)
-    private static let icon = CGRect(x: 192, y: 84, width: 96, height: 96)
-    /// The drag starts above-left of the icon and overshoots it, as a hand would, before snapping.
-    private static let dragRect = CGRect(x: icon.minX - 14, y: icon.minY - 12, width: icon.width + 26, height: icon.height + 22)
+    static let iconCenter = CGPoint(x: 240, y: 108)
+    private static let icon = CGRect(x: 192, y: 60, width: 96, height: 96)
+    /// How far the dimension lines are from the icon.
+    private static let distance: CGFloat = 20
 
     @State private var showsIcon = false
-    @State private var selection = CGRect(origin: dragRect.origin, size: .zero)
-    @State private var showsSelection = false
-    @State private var isSnapped = false
-    @State private var verticalX: CGFloat = 0
-    @State private var verticalState = GuideState.hidden
-    @State private var horizontalY: CGFloat = 0
-    @State private var horizontalState = GuideState.hidden
+    @State private var measuring: CGFloat = 0
+    @State private var vertical: CGFloat = 0
+    @State private var horizontal: CGFloat = 0
+    /// The scatter, picked once per showing.
+    @State private var verticalLine = SnapLine(low: icon.midY, high: OnboardingLayout.artworkHeight - icon.midY, size: 90, hairline: 0.5)
+    @State private var horizontalLine = SnapLine(low: icon.midX, high: OnboardingLayout.width - icon.midX, size: 90, hairline: 0.5)
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             AssetIcon("GraticuleIcon", size: Self.icon.width)
-                .shadow(color: .black.opacity(0.14), radius: 14, y: 8)
+                .shadow(color: .black.opacity(0.18), radius: 14, y: 8)
                 .scaleEffect(showsIcon ? 1 : 0.85)
                 .opacity(showsIcon ? 1 : 0)
                 .position(Self.iconCenter)
 
-            // Selection: dashed while dragging, solid once it snaps (SelectionOverlay)
-            SelectionShape(rect: selection)
-                .fill(Color.primary.opacity(0.04))
-                .stroke(Color.primary.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: isSnapped ? [] : [4, 3]))
-                .opacity(showsSelection ? 1 : 0)
+            Dimension(axis: .horizontal, middle: CGPoint(x: Self.icon.midX, y: Self.icon.maxY + Self.distance), progress: measuring)
+            Dimension(axis: .vertical, middle: CGPoint(x: Self.icon.maxX + Self.distance, y: Self.icon.midY), progress: measuring)
             MeasurePill(Text("\(Int(Self.icon.width)) \(Text("\u{00D7}").foregroundStyle(.tertiary)) \(Int(Self.icon.height))"))
                 .fixedSize()
-                .frame(width: Self.icon.width)
-                .offset(x: Self.icon.minX, y: Self.icon.maxY + 6 + (isSnapped ? 0 : -4))
-                .opacity(isSnapped ? 1 : 0)
+                .modifier(Appearing(progress: measuring, from: 0.55, to: 0.7))
+                .position(x: Self.icon.midX, y: Self.icon.maxY + Self.distance + 24)
 
-            MovingGuide(axis: .vertical, position: verticalX, color: GuideColor.blue, state: verticalState)
-            MovingGuide(axis: .horizontal, position: horizontalY, color: GuideColor.orange, state: horizontalState)
+            Guide(line: verticalLine, axis: .vertical, start: CGPoint(x: Self.icon.minX, y: Self.icon.midY),
+                  color: Color(cgColor: OverlayStyle.blueGuide), progress: vertical)
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0.8), .init(color: .clear, location: 1)],
+                                     startPoint: .top, endPoint: .bottom))  // it stops above the text
+            Guide(line: horizontalLine, axis: .horizontal, start: CGPoint(x: Self.icon.midX, y: Self.icon.maxY),
+                  color: Color(cgColor: OverlayStyle.orangeGuide), progress: horizontal)
         }
         .frame(width: OnboardingLayout.width, height: OnboardingLayout.artworkHeight, alignment: .topLeading)
         .task { try? await play() }  // stops when the page goes, at the next pause
@@ -132,92 +151,102 @@ struct WelcomeArtwork: View {
 
     private func play() async throws {
         guard !reduceMotion else {
-            showsIcon = true
-            selection = Self.icon
-            showsSelection = true
-            isSnapped = true
-            verticalX = Self.icon.minX
-            verticalState = .placed
-            horizontalY = Self.icon.maxY
-            horizontalState = .placed
+            (showsIcon, measuring, vertical, horizontal) = (true, 1, 1, 1)
             return
         }
-
         withAnimation(.spring(duration: 0.6, bounce: 0.3)) { showsIcon = true }
         try await Task.sleep(for: .milliseconds(450))
-
-        // Drag out the selection, then let go: it snaps to the icon (solid) and its size slides in
-        showsSelection = true
-        withAnimation(.easeInOut(duration: 0.8)) { selection = Self.dragRect }
-        try await Task.sleep(for: .milliseconds(900))
-        withAnimation(.easeOut(duration: 0.25)) {
-            selection = Self.icon
-            isSnapped = true
-        }
-        try await Task.sleep(for: .milliseconds(600))
-
-        try await place($verticalX, $verticalState, at: Self.icon.minX)
-        try await Task.sleep(for: .milliseconds(150))
-        try await place($horizontalY, $horizontalState, at: Self.icon.maxY)
-    }
-
-    /// A guide follows the pointer in, showing where it is, then gets placed.
-    private func place(_ position: Binding<CGFloat>, _ state: Binding<GuideState>, at target: CGFloat) async throws {
-        state.wrappedValue = .moving
-        withAnimation(.easeInOut(duration: 0.9)) { position.wrappedValue = target }
-        try await Task.sleep(for: .milliseconds(1050))
-        withAnimation(.easeOut(duration: 0.25)) { state.wrappedValue = .placed }
+        // A little slower than in the overlay: this is the first time anyone sees them
+        withAnimation(.linear(duration: 1.3)) { measuring = 1 }
+        try await Task.sleep(for: .milliseconds(1350))
+        withAnimation(.linear(duration: 1.2)) { vertical = 1 }
+        try await Task.sleep(for: .milliseconds(700))
+        withAnimation(.linear(duration: 1.2)) { horizontal = 1 }
     }
 }
 
-private enum GuideState { case hidden, moving, placed }
-
-/// A rectangle at an absolute position in the artwork, its edges on the pixel grid, animatable.
-private struct SelectionShape: Shape {
-    var rect: CGRect
-
-    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>> {
-        get { AnimatablePair(AnimatablePair(rect.minX, rect.minY), AnimatablePair(rect.width, rect.height)) }
-        set { rect = CGRect(x: newValue.first.first, y: newValue.first.second,
-                            width: newValue.second.first, height: newValue.second.second) }
-    }
-
-    func path(in _: CGRect) -> Path {
-        Path(rect.insetBy(dx: -0.5, dy: -0.5))  // the stroke runs just outside the icon, like the overlay's
-    }
-}
-
-/// A guide line across the artwork at `position`, with the overlay's position pill beside it while
-/// it moves (placed lines don't show one). Animatable, so the pill counts as the line travels.
-private struct MovingGuide: View, Animatable {
+/// Barrel along one side of the icon, turning into a dimension line between the side's ends.
+private struct Dimension: View, Animatable {
     let axis: Axis
-    var position: CGFloat
-    let color: Color
-    let state: GuideState
+    let middle: CGPoint
+    var progress: CGFloat
+
+    private static let half: CGFloat = 48
+    private static let barrel = BarrelScale(radius: 62, low: half, high: half)
 
     var animatableData: CGFloat {
-        get { position }
-        set { position = newValue }
+        get { progress }
+        set { progress = newValue }
     }
 
     var body: some View {
-        let label = axis == .vertical ? "X" : "Y"
-        ZStack(alignment: .topLeading) {
-            Rectangle()
-                .fill(color.opacity(0.75))
-                .frame(width: axis == .vertical ? 1 : OnboardingLayout.width,
-                       height: axis == .vertical ? OnboardingLayout.artworkHeight : 1)
-                // On whole points, just outside the icon over the selection's stroke: left of a
-                // vertical line's position, below a horizontal one's
-                .offset(x: axis == .vertical ? position - 1 : 0, y: axis == .vertical ? 0 : position)
-            // Beside the line as in GuideLine: right of a vertical one, above a horizontal one
-            MeasurePill(Text("\(Text(label).foregroundStyle(.secondary)) \(MeasurePill.padded(Int(position.rounded())))"))
-                .fixedSize()
-                .offset(x: axis == .vertical ? position + 8 : 24, y: axis == .vertical ? 40 : position - 8 - 24)
-                .opacity(state == .moving ? 1 : 0)
+        Canvas { context, _ in
+            guard progress > 0 else { return }
+            /// A bar centered `along` the dimension line, `length` across it
+            func mark(at along: CGFloat, length: CGFloat, width: CGFloat, opacity: CGFloat) {
+                let size = axis == .horizontal ? CGSize(width: width, height: length) : CGSize(width: length, height: width)
+                let center = axis == .horizontal ? CGPoint(x: middle.x + along, y: middle.y) : CGPoint(x: middle.x, y: middle.y + along)
+                context.fill(Path(CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)),
+                             with: .color(.primary.opacity(opacity)))
+            }
+            for i in BarrelScale.ticks {
+                let isMajor = BarrelScale.isMajor(i), growth = Self.barrel.growth(at: progress)
+                mark(at: Self.barrel.position(of: i, at: progress), length: (isMajor ? 11 : 6) * growth, width: isMajor ? 1.25 : 0.75,
+                     opacity: 0.8 * Self.barrel.strength(of: i, at: progress))
+            }
+            let reach = Self.half * phase(progress, BarrelScale.reveal.from, BarrelScale.reveal.to)
+            if reach > 0 {
+                let line = axis == .horizontal
+                    ? CGRect(x: middle.x - reach, y: middle.y - 0.5, width: reach * 2, height: 1)
+                    : CGRect(x: middle.x - 0.5, y: middle.y - reach, width: 1, height: reach * 2)
+                context.fill(Path(line), with: .color(.primary.opacity(0.65)))
+                for end in [-reach, reach] { mark(at: end, length: 9, width: 1, opacity: 0.65) }
+            }
         }
-        .opacity(state == .hidden ? 0 : 1)
+        .allowsHitTesting(false)
     }
+}
+
+/// Snap, turning into a guide across the artwork.
+private struct Guide: View, Animatable {
+    let line: SnapLine
+    let axis: Axis
+    let start: CGPoint
+    let color: Color
+    var progress: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        Canvas { context, _ in
+            guard progress > 0 else { return }
+            for piece in line.pieces {
+                let stroke = piece.stroke(at: progress)
+                let (low, high) = (min(stroke.from, stroke.to), max(stroke.from, stroke.to))
+                let rect = axis == .vertical
+                    ? CGRect(x: start.x + stroke.off - stroke.width / 2, y: start.y + low, width: stroke.width, height: high - low)
+                    : CGRect(x: start.x + low, y: start.y + stroke.off - stroke.width / 2, width: high - low, height: stroke.width)
+                context.fill(Path(rect), with: .color(color.opacity(0.9 * stroke.strength)))
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// Fades in between two moments of an animation's progress.
+private struct Appearing: ViewModifier, Animatable {
+    var progress: CGFloat
+    let from: CGFloat, to: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func body(content: Content) -> some View { content.opacity(phase(progress, from, to)) }
 }
 
 // MARK: - Screen Recording
@@ -340,6 +369,8 @@ struct MenuBarArtwork: View {
     private static let menuBarHeight: CGFloat = 24
     /// The status item's left edge, which the menu lines up with.
     private static let itemX: CGFloat = 176
+    /// The middle of the status item, in the artwork.
+    static let itemCenter = CGPoint(x: screen.minX + itemX + 15, y: screen.minY + menuBarHeight / 2)
 
     @State private var highlighted: Command?
 
@@ -373,7 +404,7 @@ struct MenuBarArtwork: View {
                 .foregroundStyle(.primary.opacity(0.55))
                 .padding(.trailing, 14)
             HStack(spacing: 12) {
-                ForEach([30, 22, 22, 26], id: \.self) { width in
+                ForEach([30, 22, 26], id: \.self) { width in
                     Capsule().fill(Color.primary.opacity(0.1)).frame(width: CGFloat(width), height: 6)
                 }
             }
@@ -441,38 +472,15 @@ struct MenuBarArtwork: View {
 
 // MARK: - Shared
 
-/// The overlay's guide colors (GuideLineStyle in GraticuleCore).
-private enum GuideColor {
-    static let blue = Color(.sRGB, red: 0.3, green: 0.5, blue: 1.0)
-    static let orange = Color(.sRGB, red: 1.0, green: 0.6, blue: 0.2)
-}
-
-/// A light measurement pill, as on the installer background: tabular digits, leading zeros dimmed.
+/// A light measurement pill, as on the installer background, in the overlay pills' font.
 private struct MeasurePill: View {
     let content: Text
 
     init(_ content: Text) { self.content = content }
 
-    /// The overlay pills' font: SF Pro Semibold with tabular digits and stylistic alternates
-    /// (PillRenderer.makeDesignFont in GraticuleCore, which the app can't reach).
-    private static let font: Font = {
-        let tags = ["ss01", "ss02", "cv01", "cv02", "cv08", "cv12", "lnum", "tnum"]
-        let features = tags.map { [kCTFontOpenTypeFeatureTag as String: $0, kCTFontOpenTypeFeatureValue as String: 1] }
-        let descriptor = CTFontDescriptorCreateWithAttributes([kCTFontFeatureSettingsAttribute: features] as CFDictionary)
-        let base = NSFont.systemFont(ofSize: 12, weight: .semibold)
-        return Font(CTFontCreateCopyWithAttributes(base as CTFont, 12, nil, descriptor))
-    }()
-
-    /// `value` padded to four digits, the padding dimmed: 0192.
-    static func padded(_ value: Int) -> Text {
-        let digits = String(value)
-        let zeros = String(repeating: "0", count: max(0, 4 - digits.count))
-        return Text("\(Text(zeros).foregroundStyle(.tertiary))\(digits)")
-    }
-
     var body: some View {
         content
-            .font(Self.font)
+            .font(Font(OverlayStyle.pillFont(size: 12) as CTFont))
             .padding(.horizontal, 8)
             .frame(height: 24)
             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7))

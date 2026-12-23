@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The onboarding window's content: artwork on a dotted canvas up top (OnboardingArtwork), a title
+/// The onboarding window's content: artwork on the loupe's polar grid up top (OnboardingArtwork), a title
 /// and a line or two, the page's controls, and a footer with the page dots and the next step.
 struct OnboardingView: View {
     let model: OnboardingModel
@@ -11,9 +11,7 @@ struct OnboardingView: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                DotGrid(ripple: ripple)
-                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.55), .init(color: .clear, location: 1)],
-                                         startPoint: .top, endPoint: .bottom))
+                Graticule(center: focus, ripple: ripple)
                 artwork
                     .id(model.page)
                     .transition(pageTransition)
@@ -56,6 +54,15 @@ struct OnboardingView: View {
         }
         .onChange(of: model.hasPermission) { _, granted in
             if granted { celebratePermission() }
+        }
+    }
+
+    /// What the page is about, which the grid centers on.
+    private var focus: CGPoint {
+        switch model.page {
+        case .welcome: WelcomeArtwork.iconCenter
+        case .permission: PermissionArtwork.toggleCenter
+        case .shortcuts: MenuBarArtwork.itemCenter
         }
     }
 
@@ -166,7 +173,6 @@ struct OnboardingView: View {
 enum OnboardingLayout {
     static let width: CGFloat = 480
     static let height: CGFloat = 548
-    /// 22 rows of the 12pt dot grid, so artwork centered in it sits on the grid.
     static let artworkHeight: CGFloat = 264
 }
 

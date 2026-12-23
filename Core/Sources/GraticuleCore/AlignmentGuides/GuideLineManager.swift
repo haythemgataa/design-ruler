@@ -84,7 +84,7 @@ package final class GuideLineManager {
         )
 
         // Follow cursor with color indicator (window-space)
-        colorIndicator?.updatePosition(at: windowPoint)
+        colorIndicator?.place(at: windowPoint, direction: currentDirection, screenSize: screenSize)
 
         // Hide pill when color indicator is showing, or the launch animation hasn't got to it yet
         if isPillHeld || (colorIndicator?.isVisible == true && !previewLine.isInRemoveMode) {
@@ -147,6 +147,12 @@ package final class GuideLineManager {
             style: currentStyle,
             zoomState: zoomState
         )
+
+        // The color ring turns with the guide, and keeps the pill's place
+        if let colorIndicator, colorIndicator.isVisible {
+            colorIndicator.place(at: windowPoint, direction: currentDirection, screenSize: screenSize)
+            previewLine.hidePill()
+        }
     }
 
     /// Cycle to next style preset with color indicator.
@@ -170,7 +176,7 @@ package final class GuideLineManager {
         let indicator = colorIndicator ?? ColorRingIndicator(parentLayer: parentLayer, scale: scale)
         colorIndicator = indicator
         indicator.onHidden = { [weak self] in self?.showPill() }
-        indicator.show(at: windowPoint, activeIndex: styleIndex)
+        indicator.show(at: windowPoint, activeIndex: styleIndex, direction: currentDirection, screenSize: screenSize)
         previewLine.hidePill()
     }
 
