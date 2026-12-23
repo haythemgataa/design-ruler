@@ -45,9 +45,7 @@ package final class AlignmentGuidesWindow: OverlayWindow {
         let size = screenFrame.size
         let containerView = NSView(frame: NSRect(origin: .zero, size: size))
 
-        // Background view hosts the content layer (receives zoom transform).
-        // UI elements (guidelineView, hint bar) stay in containerView above bgView
-        // so they remain at normal screen-space size when zoomed.
+        // Background view hosts the screenshot. The guides, zoom lens and hint bar are drawn over it.
         setupContentLayer(screenshot: screenshot, screenSize: size)
         let bgView = NSView(frame: NSRect(origin: .zero, size: size))
         bgView.wantsLayer = true
@@ -68,19 +66,27 @@ package final class AlignmentGuidesWindow: OverlayWindow {
             screenSize: size
         )
 
+        // The zoom lens, over every guide and its pill; the guides show again inside it
+        let lens = setupLens(screenshot: screenshot, screenSize: size)
+        let lensView = NSView(frame: NSRect(origin: .zero, size: size))
+        lensView.wantsLayer = true
+        lensView.layer?.addSublayer(lens.root)
+        containerView.addSubview(lensView)
+        guideLineManager.attach(lensMarks: lens.marks, lensColors: lens.colors)
+
         contentView = containerView
 
         // Use base's shared hint bar setup with alignment guides mode
         setupHintBar(mode: .alignmentGuides, screenSize: size, screenshot: screenshot, hideHintBar: hideHintBar, container: containerView)
     }
 
-    // MARK: - Zoom Coordinate Helpers
+    // MARK: - Coordinates
 
-    /// Convert window-space cursor to capture-space point (window-local).
-    /// At 1x zoom, this is identity.
-    private func capturePoint(from windowPoint: NSPoint) -> NSPoint {
-        windowPointToCapturePoint(windowPoint, zoomState: zoomState, screenSize: screenBounds.size)
-    }
+    /// The guides still place themselves through the old zoom mapping, which is now always 1x:
+    /// nothing on screen scales, zoom is a lens. A window point is a capture point.
+    private let zoomState = ZoomState()
+
+    private func capturePoint(from windowPoint: NSPoint) -> NSPoint { windowPoint }
 
     // MARK: - Coordinator-dispatched actions
 
@@ -88,6 +94,7 @@ package final class AlignmentGuidesWindow: OverlayWindow {
     package func performCycleStyle() {
         if hintBarView.superview != nil { hintBarView.pressKey(.space) }
         guideLineManager.cycleStyle(windowPoint: lastCursorPosition)
+        guideLineManager.showInLens(lens)
     }
 
     package func releaseSpaceKey() {
@@ -98,6 +105,7 @@ package final class AlignmentGuidesWindow: OverlayWindow {
     package func performToggleDirection() {
         if hintBarView.superview != nil { hintBarView.pressKey(.tab) }
         guideLineManager.toggleDirection(windowPoint: lastCursorPosition)
+        guideLineManager.showInLens(lens)
         let newCursor: NSCursor = cursorDirection == .vertical ? .resizeLeftRight : .resizeUpDown
         CursorManager.shared.updateResize(newCursor)
     }
@@ -160,7 +168,14 @@ package final class AlignmentGuidesWindow: OverlayWindow {
             }
         }
 
-        zoomPill?.move(zoomPillPosition)
+        guideLineManager.showInLens(lens)
+    }
+
+    override package func lensDidChange() {
+        // A frame of a zoom change: redraw the guides in the lens, and the preview so its pill
+        // stays clear of the glass
+        guideLineManager.showInLens(lens)
+        guideLineManager.updatePreview(capturePoint: lastCursorPosition, windowPoint: lastCursorPosition)
     }
 
     override package func handleKeyDown(with event: NSEvent) {
@@ -168,52 +183,6 @@ package final class AlignmentGuidesWindow: OverlayWindow {
         case 48: onTabPressed?()
         case 49: onSpacebarPressed?()
         default: break
-        }
-    }
-
-    override package func zoomDidChange() {
-        guideLineManager.updateForZoom(zoomState)
-    }
-
-    // MARK: - Zoom Fallback Pill
-
-    private var zoomPill: ZoomPill?
-
-    override package func showZoomFallbackPill(level: ZoomLevel) {
-        guard let parentLayer = contentView?.layer else { return }
-        zoomPill?.remove()
-        zoomPill = ZoomPill(level: level, parentLayer: parentLayer, scale: backingScaleFactor, position: zoomPillPosition)
-    }
-
-    /// Beside the position pill, on the side away from the line.
-    private func zoomPillPosition(size: CGSize) -> CGPoint {
-        let cursor = lastCursorPosition
-        let gap: CGFloat = 6
-        let vw = frame.width
-
-        if cursorDirection == .vertical {
-            // Vertical line: guide pill is to the right of line at cursor.x + 8, 60pt wide
-            let guidePillEnd = cursor.x + 8 + 60
-            let guidePillStart = cursor.x - 8 - 60
-            let py = round(cursor.y - 12 - size.height)
-
-            var px = round(guidePillEnd + gap)
-            if px + size.width > vw - 6 {
-                px = round(guidePillStart - gap - size.width)
-            }
-            if px < 6 { px = round(guidePillEnd + gap) }
-            return CGPoint(x: px, y: py)
-        } else {
-            // Horizontal line: guide pill is above the line at cursor.x + 12, 60pt wide
-            let guidePillEnd = cursor.x + 12 + 60
-            let py = round(cursor.y - 12 - size.height)
-
-            var px = round(guidePillEnd + gap)
-            if px + size.width > vw - 6 {
-                px = round(cursor.x - 12 - 60 - gap - size.width)
-            }
-            if px < 6 { px = round(guidePillEnd + gap) }
-            return CGPoint(x: px, y: py)
         }
     }
 
@@ -263,11 +232,13 @@ package final class AlignmentGuidesWindow: OverlayWindow {
             guideLineManager.resetRemoveMode()
             let cp = capturePoint(from: windowPoint)
             guideLineManager.updatePreview(capturePoint: cp, windowPoint: windowPoint)
+            guideLineManager.showInLens(lens)
             CursorManager.shared.transitionBack()
             return
         }
 
         guideLineManager.placeGuide(windowPoint: windowPoint)
+        guideLineManager.showInLens(lens)
     }
 
     override package func keyUp(with event: NSEvent) {

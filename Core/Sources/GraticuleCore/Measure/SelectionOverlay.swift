@@ -4,18 +4,16 @@ import QuartzCore
 /// A single selection overlay: rectangle outline + dimension pill.
 /// Composed of CALayers (not an NSView) for lightweight stacking.
 ///
-/// Stores the selection rect in capture-space (`captureRect`) and derives the
-/// window-space rendering rect (`rect`) from it using the current zoom state.
-/// At 1x zoom, captureRect == rect (identity conversion).
+/// The rect is in window coordinates, which are the capture's: nothing on screen scales.
+/// While the zoom lens is open the outline shows in it too, enlarged (`showInLens`).
 package final class SelectionOverlay {
     package enum State { case normal, hovered }
 
-    /// The selection rect in capture-space (unzoomed window-local coords).
-    /// This is the canonical position — persists across zoom changes.
+    /// The selection rect, in window coordinates.
     /// Package-level setter for SelectionManager to update during drag.
     package var captureRect: CGRect
 
-    /// The selection rect in window-space (for rendering). Derived from captureRect + zoomState.
+    /// The rect as last drawn.
     package private(set) var rect: CGRect
 
     package private(set) var state: State = .normal
@@ -26,6 +24,8 @@ package final class SelectionOverlay {
     // Layers
     package let rectLayer = CAShapeLayer()
     package let fillLayer = CAShapeLayer()
+    /// The outline again, inside the zoom lens.
+    private let lensOutline = CAShapeLayer()
     private var pill: PillRenderer.SelectionPill!
 
     // Colors
@@ -47,35 +47,29 @@ package final class SelectionOverlay {
     // Font — SF Pro 11px Semibold with same OpenType features as inspector pill
     private static let font = PillRenderer.makeDesignFont(size: 11)
 
-    /// Create a selection overlay. `captureRect` is in capture-space (unzoomed).
-    /// `zoomState` is used to compute the initial window-space rendering rect.
-    package init(captureRect: CGRect, zoomState: ZoomState, parentLayer: CALayer, scale: CGFloat) {
+    /// Create a selection overlay. `lensMarks` is the zoom lens's group for marks drawn in white.
+    package init(captureRect: CGRect, parentLayer: CALayer, lensMarks: CALayer?, scale: CGFloat) {
         self.captureRect = captureRect
-        self.rect = Self.windowRect(from: captureRect, zoomState: zoomState)
+        self.rect = captureRect
         self.screenSize = parentLayer.bounds.size
         setupLayers(parentLayer: parentLayer, scale: scale)
+        lensOutline.fillColor = nil
+        lensOutline.strokeColor = normalStroke
+        lensOutline.lineWidth = 1.0
+        lensOutline.lineDashPattern = [4, 3]
+        lensOutline.contentsScale = scale
+        lensMarks?.addSublayer(lensOutline)
         updateRect(rect, animated: false)
     }
 
-    /// Convert capture-space rect to window-space using current zoom state.
-    private static func windowRect(from captureRect: CGRect, zoomState: ZoomState) -> CGRect {
-        let s = zoomState.level.rawValue
-        return CGRect(
-            x: (captureRect.origin.x + zoomState.panOffset.x) * s,
-            y: (captureRect.origin.y + zoomState.panOffset.y) * s,
-            width: captureRect.width * s,
-            height: captureRect.height * s
-        )
-    }
-
-    /// Recalculate window-space rect from captureRect when zoom changes.
-    /// Keeps the selection aligned to its content region at any zoom level.
-    package func updateForZoom(zoomState: ZoomState) {
-        let newRect = Self.windowRect(from: captureRect, zoomState: zoomState)
-        updateRect(newRect, animated: false)
-        CATransaction.instant {
-            layoutPill()
+    /// Draw the outline where the lens shows it. Call inside `CATransaction.instant`.
+    package func showInLens(_ lens: Lens) {
+        guard lens.isOpen else {
+            lensOutline.path = nil
+            return
         }
+        let a = lens.shown(CGPoint(x: captureRect.minX, y: captureRect.minY)), b = lens.shown(CGPoint(x: captureRect.maxX, y: captureRect.maxY))
+        lensOutline.path = CGPath(rect: CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y).insetBy(dx: -0.5, dy: -0.5), transform: nil)
     }
 
     private func setupLayers(parentLayer: CALayer, scale: CGFloat) {
@@ -109,16 +103,16 @@ package final class SelectionOverlay {
     }
 
     /// Animate snap to detected edges, then show dimensions pill with slide-down + fade.
-    /// `newCaptureRect` is in capture-space. `zoomState` converts it for rendering.
-    package func animateSnap(to newCaptureRect: CGRect, w: Int, h: Int, zoomState: ZoomState) {
+    package func animateSnap(to newCaptureRect: CGRect, w: Int, h: Int) {
         captureRect = newCaptureRect
         dimensionW = w
         dimensionH = h
 
-        let windowRect = Self.windowRect(from: newCaptureRect, zoomState: zoomState)
+        let windowRect = newCaptureRect
 
         // Remove dash pattern for finalized selection
         rectLayer.lineDashPattern = nil
+        lensOutline.lineDashPattern = nil
 
         rect = windowRect
         let strokeInset = -rectLayer.lineWidth / 2
@@ -195,7 +189,7 @@ package final class SelectionOverlay {
         group.fillMode = .forwards
         group.isRemovedOnCompletion = false
 
-        let layers: [CALayer] = [rectLayer, fillLayer, pill.bgLayer, pill.textLayer]
+        let layers: [CALayer] = [rectLayer, fillLayer, lensOutline, pill.bgLayer, pill.textLayer]
 
         CATransaction.begin()
         CATransaction.setCompletionBlock {
@@ -209,7 +203,7 @@ package final class SelectionOverlay {
     }
 
     package func remove(animated: Bool) {
-        let layers: [CALayer] = [rectLayer, fillLayer, pill.bgLayer, pill.textLayer]
+        let layers: [CALayer] = [rectLayer, fillLayer, lensOutline, pill.bgLayer, pill.textLayer]
         if animated {
             CATransaction.begin()
             CATransaction.setAnimationDuration(DesignTokens.Animation.fast)

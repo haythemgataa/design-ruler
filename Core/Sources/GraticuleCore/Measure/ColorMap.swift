@@ -404,6 +404,11 @@ package final class ColorMap {
         fileprivate let frame: CGRect
         fileprivate let scale: CGFloat
 
+        /// The top-left corner of the cursor's pixel: where every distance is measured from.
+        package var origin: CGPoint {
+            CGPoint(x: frame.minX + CGFloat(pixel.x) / scale, y: frame.minY + CGFloat(pixel.y) / scale)
+        }
+
         /// The edge on one side, with its 1px border counted or not.
         package func edge(_ direction: EdgeDetector.Direction, countingBorder: Bool) -> EdgeHit? {
             let stop: Stop?
@@ -418,19 +423,11 @@ package final class ColorMap {
             let steps = stop.steps + (counted ? stop.border : 0)
             // Left and up, the edge is the near side of the pixel before the first one past it
             let towardOrigin = direction == .left || direction == .top
-            let distance = CGFloat(towardOrigin ? steps - 1 : steps) / scale
-            let position: CGFloat
-            switch direction {
-            case .left: position = frame.minX + CGFloat(pixel.x - steps + 1) / scale
-            case .right: position = frame.minX + CGFloat(pixel.x + steps) / scale
-            case .top: position = frame.minY + CGFloat(pixel.y - steps + 1) / scale
-            case .bottom: position = frame.minY + CGFloat(pixel.y + steps) / scale
-            }
-            return EdgeHit(distance: distance, screenPosition: position, borderAbsorbed: counted)
+            return EdgeHit(distance: CGFloat(towardOrigin ? steps - 1 : steps) / scale, borderAbsorbed: counted)
         }
 
         package func edges(countingBorders: Bool) -> DirectionalEdges {
-            DirectionalEdges(cursorPosition: cursor,
+            DirectionalEdges(cursorPosition: cursor, origin: origin,
                              left: edge(.left, countingBorder: countingBorders),
                              right: edge(.right, countingBorder: countingBorders),
                              top: edge(.top, countingBorder: countingBorders),

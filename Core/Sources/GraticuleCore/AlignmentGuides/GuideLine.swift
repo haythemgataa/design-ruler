@@ -27,6 +27,10 @@ package final class GuideLine {
 
     // Hover state
     package private(set) var isHovered = false
+    /// Whether the line itself shows (the preview hides under a guide just placed, and while another is hovered).
+    package private(set) var isLineVisible = true
+    /// How far along the line the pill has to sit from the cursor to clear the zoom lens: its radius, or 0.
+    package var pillClearance: CGFloat = 0
     package var isInRemoveMode = false
 
     // Pill position state (for swap animation)
@@ -189,21 +193,21 @@ package final class GuideLine {
             nowFarSide = !onRight
             pillX = onRight ? renderPosition + 8 : renderPosition - 8 - pillW
 
-            // Position along axis relative to cursor (12px offset)
-            pillY = cursorAlongAxis - 12 - pillHeight
+            // Position along axis relative to cursor (12px offset, past the zoom lens if it's open)
+            pillY = cursorAlongAxis - 12 - pillClearance - pillHeight
             nowBelowOrAfter = pillY < 12
-            if nowBelowOrAfter { pillY = cursorAlongAxis + 12 }
+            if nowBelowOrAfter { pillY = cursorAlongAxis + 12 + pillClearance }
         } else {
             // Horizontal line: pill above (or below if near top)
             let above = renderPosition - 8 - pillHeight > 12
             nowFarSide = !above
             pillY = above ? renderPosition - 8 - pillHeight : renderPosition + 8
 
-            // Position along axis relative to cursor (12px offset)
-            pillX = cursorAlongAxis + 12
+            // Position along axis relative to cursor (12px offset, past the zoom lens if it's open)
+            pillX = cursorAlongAxis + 12 + pillClearance
             nowBelowOrAfter = pillX + pillW > screenSize.width - 12
             if nowBelowOrAfter {
-                pillX = cursorAlongAxis - 12 - pillW
+                pillX = cursorAlongAxis - 12 - pillClearance - pillW
             }
         }
 
@@ -279,6 +283,7 @@ package final class GuideLine {
 
     /// Show or hide the line layer (used to hide preview line during hover-to-remove).
     package func setLineVisible(_ visible: Bool) {
+        isLineVisible = visible
         CATransaction.instant {
             lineLayer.opacity = visible ? 1.0 : 0
         }

@@ -70,7 +70,7 @@ package final class EdgeDetector {
             fallbackA: fbTop, fallbackB: fbBottom
         )
 
-        return DirectionalEdges(cursorPosition: point,
+        return DirectionalEdges(cursorPosition: point, origin: scan.origin,
                                 left: finalLeft, right: finalRight,
                                 top: finalTop, bottom: finalBottom)
     }

@@ -40,6 +40,68 @@ package final class GuideLineManager {
     // Color indicator
     private var colorIndicator: ColorRingIndicator?
 
+    // The zoom lens: its two groups for marks, the lens as last shown, and one layer per kind of
+    // line drawn in it (a color, or the removal look)
+    private var lensMarks: CALayer?
+    private var lensColors: CALayer?
+    private var lens = Lens()
+    private var lensLines: [String: CAShapeLayer] = [:]
+
+    /// Give the manager the zoom lens's mark groups: every guide then shows in the lens too.
+    package func attach(lensMarks: CALayer, lensColors: CALayer) {
+        self.lensMarks = lensMarks
+        self.lensColors = lensColors
+    }
+
+    /// Redraw the guides inside the lens, enlarged, and keep the preview's pill clear of it.
+    /// Called whenever the lens moves or zooms, or a guide changes.
+    package func showInLens(_ lens: Lens) {
+        let wasOpen = self.lens.isOpen
+        self.lens = lens
+        previewLine.pillClearance = lens.isOpen ? lens.radius + 26 : 0      // past the glass and the zoom's label under it
+        guard lens.isOpen || wasOpen else { return }
+
+        // One path per look: each color, and the red dashes of a guide about to be removed
+        var paths: [String: (path: CGMutablePath, color: CGColor, blends: Bool, dashed: Bool)] = [:]
+        func add(_ direction: Direction, _ position: CGFloat, _ style: GuideLineStyle, removing: Bool) {
+            let key = removing ? "remove" : style.rawValue
+            if paths[key] == nil {
+                paths[key] = (CGMutablePath(), removing ? DesignTokens.Color.hoverRed : style.color, !removing && style.useDifferenceBlend, removing)
+            }
+            let flat = lens.flatRadius
+            if direction == .vertical {
+                let x = lens.shown(x: position)
+                paths[key]?.path.move(to: CGPoint(x: x, y: lens.middle.y - flat)); paths[key]?.path.addLine(to: CGPoint(x: x, y: lens.middle.y + flat))
+            } else {
+                let y = lens.shown(y: position)
+                paths[key]?.path.move(to: CGPoint(x: lens.middle.x - flat, y: y)); paths[key]?.path.addLine(to: CGPoint(x: lens.middle.x + flat, y: y))
+            }
+        }
+        if lens.isOpen {
+            for line in placedLines { add(line.direction, line.capturePosition, line.style, removing: line.isHovered) }
+            if isActive, previewLine.isLineVisible { add(currentDirection, currentPosition, currentStyle, removing: false) }
+        }
+        CATransaction.instant {
+            for (key, layer) in lensLines where paths[key] == nil { layer.path = nil }
+            for (key, look) in paths {
+                let layer = lensLines[key] ?? {
+                    let made = CAShapeLayer()
+                    made.fillColor = nil
+                    made.lineWidth = 1
+                    made.contentsScale = scale
+                    lensLines[key] = made
+                    return made
+                }()
+                // The dynamic color is white under the lens's difference blend; the others keep their own
+                let group = look.blends ? lensMarks : lensColors
+                if layer.superlayer !== group { group?.addSublayer(layer) }
+                layer.strokeColor = look.blends ? CGColor(gray: 1, alpha: 1) : look.color
+                layer.lineDashPattern = look.dashed ? [4, 3] : nil
+                layer.path = look.path
+            }
+        }
+    }
+
     package init(parentLayer: CALayer, scale: CGFloat, screenSize: CGSize) {
         self.parentLayer = parentLayer
         self.scale = scale

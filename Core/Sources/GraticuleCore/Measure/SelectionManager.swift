@@ -2,23 +2,24 @@ import AppKit
 import QuartzCore
 
 /// Manages the collection of active selection overlays and the drag lifecycle.
-/// All input coordinates (startDrag, updateDrag, endDrag, hitTest, updateHover)
-/// are in capture-space. MeasureWindow converts from window-space before calling.
+/// All coordinates are the window's, which are the capture's: nothing on screen scales.
 package final class SelectionManager {
     package private(set) var selections: [SelectionOverlay] = []
     private let parentLayer: CALayer
     private let edgeDetector: EdgeDetector
     private let scale: CGFloat
-
-    /// Current zoom state — updated on every mouse move and zoom toggle.
-    package var zoomState = ZoomState()
+    /// The zoom lens's group for marks drawn in white: every selection shows in it too.
+    private let lensMarks: CALayer?
+    /// The lens as last shown.
+    private var lens = Lens()
 
     // Drag state (capture-space)
     private var captureOrigin: CGPoint?
     private var liveSelection: SelectionOverlay?
 
-    package init(parentLayer: CALayer, edgeDetector: EdgeDetector, scale: CGFloat) {
+    package init(parentLayer: CALayer, lensMarks: CALayer?, edgeDetector: EdgeDetector, scale: CGFloat) {
         self.parentLayer = parentLayer
+        self.lensMarks = lensMarks
         self.edgeDetector = edgeDetector
         self.scale = scale
     }
@@ -29,28 +30,21 @@ package final class SelectionManager {
     package func startDrag(at point: CGPoint) {
         captureOrigin = point
         let captureRect = CGRect(origin: point, size: .zero)
-        let sel = SelectionOverlay(captureRect: captureRect, zoomState: zoomState, parentLayer: parentLayer, scale: scale)
+        let sel = SelectionOverlay(captureRect: captureRect, parentLayer: parentLayer, lensMarks: lensMarks, scale: scale)
         liveSelection = sel
     }
 
-    /// Update drag to a capture-space point. Renders the live selection at current zoom.
+    /// Update drag to a point.
     package func updateDrag(to point: CGPoint) {
         guard let origin = captureOrigin, let sel = liveSelection else { return }
         let captureRect = rectFromPoints(origin, point)
-        // Update captureRect and render at current zoom
         sel.captureRect = captureRect
-        let s = zoomState.level.rawValue
-        let windowRect = CGRect(
-            x: (captureRect.origin.x + zoomState.panOffset.x) * s,
-            y: (captureRect.origin.y + zoomState.panOffset.y) * s,
-            width: captureRect.width * s,
-            height: captureRect.height * s
-        )
-        sel.updateRect(windowRect, animated: false)
+        sel.updateRect(captureRect, animated: false)
+        CATransaction.instant { sel.showInLens(lens) }
     }
 
     /// End drag and attempt to snap. Returns true if snap succeeded.
-    /// `point` is in capture-space. `screenBounds` is the screen's AppKit frame.
+    /// `screenBounds` is the screen's AppKit frame.
     package func endDrag(at point: CGPoint, screenBounds: CGRect) -> Bool {
         guard let origin = captureOrigin, let sel = liveSelection else { return false }
         let dragRect = rectFromPoints(origin, point)
@@ -64,14 +58,13 @@ package final class SelectionManager {
         }
 
         // Attempt snap via edge detection — snapSelection expects window-local AppKit coords.
-        // At 1x, capture-space == window-local. At zoom, capture-space IS the unzoomed window-local
-        // coords, which is exactly what snapSelection needs (it internally converts to screen AppKit).
         if let snapped = edgeDetector.snapSelection(windowRect: dragRect, screenBounds: screenBounds) {
             // Truncate like the crosshair pill. On Retina a size can end in .5: a browser draws an
             // 80.4px button as 161 device pixels. Rounding showed 81 where hovering it showed 80
             let w = Int(snapped.width)
             let h = Int(snapped.height)
-            sel.animateSnap(to: snapped, w: w, h: h, zoomState: zoomState)
+            sel.animateSnap(to: snapped, w: w, h: h)
+            CATransaction.instant { sel.showInLens(lens) }
             selections.append(sel)
             return true
         } else {
@@ -89,7 +82,7 @@ package final class SelectionManager {
         }
     }
 
-    // MARK: - Hit testing & hover (capture-space)
+    // MARK: - Hit testing & hover
 
     package func hitTest(_ point: CGPoint) -> SelectionOverlay? {
         selections.reversed().first { $0.contains(point) }
@@ -102,14 +95,14 @@ package final class SelectionManager {
         }
     }
 
-    // MARK: - Zoom
+    // MARK: - Zoom lens
 
-    /// Update all finalized selections for a new zoom state.
-    /// Called from MeasureWindow.zoomDidChange() after zoom toggle or pan update.
-    package func updateZoom(_ newZoomState: ZoomState) {
-        zoomState = newZoomState
-        for sel in selections {
-            sel.updateForZoom(zoomState: newZoomState)
+    /// Redraw every selection's outline in the lens. Called whenever the lens moves or zooms.
+    package func updateLens(_ lens: Lens) {
+        self.lens = lens
+        CATransaction.instant {
+            for sel in selections { sel.showInLens(lens) }
+            liveSelection?.showInLens(lens)
         }
     }
 

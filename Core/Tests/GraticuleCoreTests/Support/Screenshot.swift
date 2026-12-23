@@ -22,13 +22,13 @@ struct Screenshot {
         detector.moved(to: point).map { reading($0) }
     }
 
-    /// W × H as `CrosshairView.update` works it out: a missing edge counts to the screen's edge.
+    /// W × H as `CrosshairView.update` works it out: a missing edge counts to the screen's edge,
+    /// from the corner of the cursor's pixel like every other distance.
     func reading(_ edges: DirectionalEdges) -> Reading {
-        let cursor = edges.cursorPosition
-        let left = edges.left?.distance ?? cursor.x
-        let right = edges.right?.distance ?? (size.width - cursor.x)
-        let top = edges.top?.distance ?? cursor.y
-        let bottom = edges.bottom?.distance ?? (size.height - cursor.y)
+        let left = edges.left?.distance ?? edges.origin.x
+        let right = edges.right?.distance ?? (size.width - edges.origin.x)
+        let top = edges.top?.distance ?? edges.origin.y
+        let bottom = edges.bottom?.distance ?? (size.height - edges.origin.y)
         return Reading(Int(left + right), Int(top + bottom))
     }
 
