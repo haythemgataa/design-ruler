@@ -55,6 +55,10 @@ App (App/) — the menu bar app
 
 Core (Core/) — GraticuleCore, a local Swift package with no dependencies (open/package access)
   ├─ Package.swift
+  ├─ Tests/
+  │   ├─ GraticuleCoreTests/        — `swift test --package-path Core`: test scenes with their right readings
+  │   │                               (Support/), captures of them (Fixtures/), reports to run by hand (Reports/)
+  │   └─ FixtureCapture/            — capture.sh retakes the captures; not part of the package
   └─ Sources/GraticuleCore/
       ├─ Overlay/
       │   ├─ OverlayCoordinator.swift   — shared lifecycle base (session guards, startup order, exit)
@@ -67,8 +71,8 @@ Core (Core/) — GraticuleCore, a local Swift package with no dependencies (open
       ├─ Measure/
       │   ├─ MeasureCoordinator.swift   — open class, OverlayCoordinator subclass
       │   ├─ MeasureWindow.swift        — OverlayWindow subclass, edge detection + drag
-      │   ├─ EdgeDetector.swift         — capture + scan + skip state + smart corrections
-      │   ├─ ColorMap.swift             — pixel buffer, color scanning, stabilization
+      │   ├─ EdgeDetector.swift         — one screen's detector: skip state, border mode (smart corrections), snap
+      │   ├─ ColorMap.swift             — the capture's bytes, the edge scan (flat / trend), 1px borders, drag snap
       │   ├─ DirectionalEdges.swift     — EdgeHit + DirectionalEdges models
       │   ├─ CrosshairView.swift        — 4 lines, cross-feet, W×H pill (via PillRenderer)
       │   ├─ SelectionManager.swift     — drag lifecycle, edge snapping, hover tracking
@@ -128,7 +132,9 @@ Scripts (scripts/)
 - Shared base classes: `OverlayCoordinator` (lifecycle) and `OverlayWindow` (window setup).
   Each command subclasses both, providing only command-specific factory/hook overrides.
 - Single class for edge detection (no ImageEdgeDetector wrapper).
-- EdgeHit is minimal: just `distance` and `screenPosition`.
+- EdgeHit is small: `distance`, `screenPosition` (where the edge is on its axis, CG coords; nothing
+  reads it yet) and `borderAbsorbed` (a 1px border is counted: the green tick).
+- Detection is tested without a screen: `swift test --package-path Core` (section 6).
 - Multi-monitor: `OverlayCoordinator.run()` captures all screens before creating any windows.
 - Zoom: `ZoomState` is a value type owned per-`OverlayWindow`. Only the screenshot
   content layer scales; overlay UI stays screen-space. See section 8.
@@ -210,7 +216,7 @@ let cgY = mainHeight - appKitY - height
 Creating fullscreen windows steals focus — title bars gray out. Fix:
 
 1. Capture ALL screens BEFORE creating ANY windows
-2. Use captured images as window backgrounds (NSImageView)
+2. Use captured images as window backgrounds (the content layer's `contents`, section 8)
 3. Use the same capture data (ColorMap/CGImage) for edge detection
 4. User sees frozen frames — no visible disruption
 
@@ -243,22 +249,58 @@ The cursor screen gets the hint bar; other screens get `hideHintBar: true`.
 
 ## 6. Edge Detection Algorithm
 
-### Core: Color Comparison Scanning
-From cursor, walk pixel-by-pixel in 4 cardinal directions. Stop when
-color difference exceeds tolerance.
+`ColorMap` holds one screen's capture and scans it. `EdgeDetector` adds the cursor, the arrow-key
+skips and the Count 1px Borders mode. `swift test --package-path Core` covers all of it (see Tests below).
 
-```
-tolerance = 1 (max sensitivity)
-difference = max(|dR|, |dG|, |dB|)
-if difference > tolerance → edge found
-```
+### The capture's own bytes
+`ColorMap(capture:)` reads the capture's bytes as they are (BGRA from ScreenCaptureKit; the order of
+the three color bytes doesn't matter, only differences are compared). It never converts them to
+sRGB: a wide-gamut display's capture carries a ±1 dither, and the conversion widens it to 4 levels
+for a saturated blue and 7 for a green. Any other pixel layout is redrawn in the image's own color
+space, which converts nothing.
 
-### Smart Border Corrections
-Three modes (`corrections` preference, shown as "Count 1px Borders": Smart / Always / Never):
-- **smart** — tries all 4 absorption combinations for 1px borders, picks
-  the one landing on a 4px grid alignment
-- **include** — always includes 1px borders in measurements
-- **none** — no corrections, raw edge detection
+### What an edge is
+From the cursor's pixel, walk pixel by pixel in 4 cardinal directions. A change is measured on the
+channel that changes most (`max(|dR|, |dG|, |dB|)`), in levels of an 8-bit channel. An edge is a
+break in the color, not a drift: a line runs through gradients, soft shadows and dither and stops at
+the hard edge behind them. The scan reads the area it is in one of two ways:
+
+- **Flat**: nothing within 4 pixels of the start, along the scan or across it, is exactly one level
+  apart (that would be dither or a gentle ramp), and the scan doesn't start on an even ramp. The
+  first pixel 2 or more levels from the start's color is an edge. This is the rule Measure always
+  had, so flat, clean areas read as before. A pixel 1 level off moves the scan to the trend for the
+  rest of the area, unless the next pixels sit still 2 or more levels away (a faint edge softened
+  over one pixel).
+- **Trend**: anywhere else. The scan keeps the color's level and slope and an edge is a pixel more
+  than 3.5 levels off what they predict. Each pixel moves the level by half its miss and the slope by
+  a fifth; the slope starts from a line fitted to the 7 pixels around the start and is capped at 8
+  levels a pixel. A miss under 5.5 also has to last: the next pixel must be 2 off the same way.
+
+Two refinements place the edge:
+- **A ramp that runs on**: if every pixel after a break keeps moving the same way, up to a change at
+  least twice as large within 8 pixels, the break is a ramp getting steeper (a tight shadow against
+  its card) and the scan follows it to the larger change.
+- **Anti-aliasing**: one pixel in between two sides belongs to the side it is closer to, so a pill is
+  as wide from inside as the gap beside it is short.
+
+Limits, by design: in a dithered or graded area an edge under 4 levels isn't seen (2 in a flat, clean
+one); a gradient steeper than 8 levels a pixel reads as an edge; a single pixel whose color lies
+between its neighbors' is anti-aliasing, never a hairline border. The numbers are `ColorMap.Tune`.
+
+### 1px Borders
+At each edge the scan also looks for a 1px border starting there: a line of one color (pixels within
+2 levels) no wider than a point, with a change of 4 or more on its far side, after which the color
+settles (a tight shadow goes on fading). A single pixel only counts if it turns back on some channel
+(darker than both sides, say), so anti-aliasing is never a border, and a hairline (one device pixel
+at 2x) counts as its own width. One scan serves the three modes; the mode decides whether the border
+counts (`corrections` preference, shown as "Count 1px Borders": Smart / Always / Never):
+- **smart** — tries all 4 combinations per axis (each end with or without its border) and picks
+  the first whose size lands on the 4px grid, counting borders where it can
+- **include** — counts every 1px border a line reaches, a neighbor's too: from outside a bordered
+  box the reading is 1 more per border
+- **none** — never counts one
+
+A counted border gets the green tick (`EdgeHit.borderAbsorbed`).
 
 ### Retina Scale Factor
 ```swift
@@ -271,23 +313,23 @@ let scale = CGFloat(pixelWidth) / screenFrame.width  // 2.0 on Retina
 ### Edge Skipping (Arrow Keys)
 Skip counts per direction. Arrow key increments, shift+arrow decrements,
 mouse move resets all to 0. Both stop at the ends (they return nil, so nothing updates):
-an arrow once the line runs to the screen edge (no edge before or after the press, compared
-on what's shown since Smart mode's two scans can disagree), shift+arrow at the nearest edge.
+an arrow once the line runs to the screen edge (no edge before or after the press),
+shift+arrow at the nearest edge.
 
-**Stabilization algorithm**:
-```
-1. Detect edge (color exceeds tolerance vs current reference)
-2. Enter "transition" mode
-3. Track a "candidate" color (first pixel of potential new region)
-4. Compare subsequent pixels to the CANDIDATE (not old reference!)
-5. If 3 consecutive pixels match candidate (within stabilizationTolerance=3):
-   → Accept as new region, update reference color, increment edgesFound
-6. If pixel differs from candidate: reset candidate to this pixel, count=1
-```
+**Getting past a skipped edge**: the next area starts where 3 pixels in a row are each within 3
+levels of the one before. The scan then reads that area afresh (flat or trend). A 1px border is too
+thin to be an area, so no press stops inside one.
 
-**Critical bug to avoid**: Do NOT compare stabilization pixels against the
-OLD reference color. The new region always differs from old with tolerance=1
-→ stabilization never succeeds → returns nil → lines disappear.
+**Critical bug to avoid**: compare those pixels with each other, never with the area left behind.
+A new area always differs from the old one, so the scan would never settle, return nil, and the
+line would disappear.
+
+### Drag Snap
+`ColorMap.snap` scans inward from 7 points on each side of the dragged rect, with the same scan as
+hovering: it passes a shadow and stops at the card or window that casts it. Each side takes its
+outermost hit (at least 2 of the 7 must find an edge, or the snap fails and the selection shakes).
+The mode then applies to the object's own 1px border as it would to a hover inside it, so a drag
+around a box reads what hovering in it reads.
 
 ### Screen Boundary Handling
 - Clamp cursor pixel coords: `min(max(px, 0), width - 1)`
@@ -296,11 +338,22 @@ OLD reference color. The new region always differs from old with tolerance=1
 - Only draw cross-foot marks at detected edges, not screen boundaries
 - Dimension pill: `edges.left?.distance ?? (cursor.x - bounds.minX)`
 
+### Tests
+`swift test --package-path Core` (CI runs it). `Tests/GraticuleCoreTests/Support/Scenes.swift`
+describes four scenes (flat cards, borders, gradients, shadows) with the reading every hover and drag
+should give in each mode. Each scene is read drawn in code at 2x and 1x, dithered in code, and from
+two captures of a MacBook Pro's display (`Fixtures/`: the scene in a web view, and drawn by an AppKit
+view, which that display's capture dithers), at a spread of cursor positions around each case.
+- Changing a scene's boxes means retaking the captures: `Core/Tests/FixtureCapture/capture.sh`.
+- `Reports/` holds three tests that only write a table when their environment variable is set:
+  readings (`READINGS=file`), arrow-key sequences (`SKIPS=file`), speed (`SPEED=1`, use `-c release`).
+- A new detection rule gets a case in `Scenes.swift` first.
+
 ---
 
 ## 7. Crosshair Color — Always Visible
 
-Use orange with `CGBlendMode.difference` to invert against the background.
+Use white with the difference blend to invert against the background.
 Dark backgrounds get bright lines, bright backgrounds get dark lines.
 
 ```swift
@@ -521,12 +574,13 @@ UserDefaults via `AppPreferences`:
   screen edge
 - **Shift+arrow**: un-skip (bring edge closer)
 - **Mouse move**: resets all skip counts
-- **Drag**: select region with snap-to-edges (minimum 4x4px, shake on too-small). While
+- **Drag**: select region with snap-to-edges; the snap follows Count 1px Borders like a hover does.
+  A drag under 4x4pt is dropped; one with no object inside shakes. While
   zoomed the view holds still during the drag and eases back into step as the mouse moves on
 - **Hover selection**: pointing hand cursor, click to remove
 - **Z**: cycle zoom 1x → 2x → 4x → 1x (cursor-anchored)
 - **Arrow keys while zoomed**: peek pan reveals off-viewport edges, then returns
-- **ESC**: exits silently (unhides cursor only if mouse had moved), resets zoom
+- **ESC**: exits silently, restores the cursor, resets zoom
 - **Pill flip**: animates 0.15s easeOut when swapping sides near edges
 
 ### Alignment Guides
@@ -597,8 +651,8 @@ When a drag-to-select snaps to a detected edge, the selection boundary
 animates to the snapped position.
 
 ### Selection Shake (SelectionOverlay)
-When a selection is too small (< 4x4px), a shake animation provides
-feedback before the selection is dismissed.
+When the snap finds no object inside the drag, a shake animation provides
+feedback before the selection is dismissed. A drag under 4x4pt is dropped without one.
 
 ### Placing and Removing a Guide (GuideLine)
 A placed guide grows out of the click to both edges (`drawOut`, `guideDraw` 0.32s easeOut). The
@@ -998,10 +1052,9 @@ Session guards prevent overlapping invocations:
 
 Bugs encountered and fixed — avoid re-introducing these:
 
-- **Stabilization vs old reference**: In `ColorMap.scanDirection()`, compare
-  stabilization pixels against the CANDIDATE color, not the old reference.
-  With tolerance=1, the old reference always differs → stabilization never
-  succeeds → lines disappear.
+- **Settling against the area left behind**: after a skipped edge, `ColorMap.walk` looks for
+  where the pixels settle again. Compare each with the one before it, never with the old area's
+  color: the new area always differs from it → the scan never settles → lines disappear.
 
 - **Remove-state stuck after deletion**: After `removeLine()`, immediately
   call `resetRemoveMode()` and `updatePreview()` to correctly reset the
@@ -1133,9 +1186,42 @@ Bugs encountered and fixed — avoid re-introducing these:
   inside `CATransaction.animated`. The selection's snap jumped for that reason until 0.2.3. Use
   `CAShapeLayer.setPath(_:duration:)`, with the same elements in both paths.
 
-- **Treating a solid color as one value**: on macOS 27 neighboring pixels of a flat color come back
-  from the screen capture slightly apart: up to 3 levels on a blue button, 2 on a light gray page, 1 on
-  white (built-in display). Tolerance 1 then finds edges inside solid shapes, in 0.2.3 too.
+- **Treating a solid color as one value**: a wide-gamut display's capture (a MacBook's built-in
+  one) dithers whatever an AppKit view draws itself: each channel comes back a level low or high now
+  and then, so two pixels of one flat color can be 2 levels apart. Layers with a background color,
+  SwiftUI colors, image views and web views come back flat, as does everything on an sRGB display;
+  WebKit dithers its own gradients on any display. With one reference color and tolerance 1 the scan
+  found edges inside solid shapes (a solid 80 × 32 button read 6 × 3), in 0.2.3 too. Wherever the
+  area isn't flat and clean, the scan follows the color's trend instead (section 6).
+
+- **Converting the capture to sRGB**: `EdgeDetector.applyCapture` drew the capture into a device RGB
+  context, which converts from the display's color space. That widened the ±1 dither to 4 levels for
+  a saturated blue and 7 for a green, and cost about 80ms at launch with two screens (`run()` took
+  115-128ms, 29-45ms without it). Compare the capture's own bytes.
+
+- **Measuring every pixel against the cursor's pixel**: a fixed reference stops at a gradient or a
+  shadow once it has drifted 2 levels: a 120 × 40 gradient button read 120 × 2, a 48 gap between two
+  shadowed cards read 9, and a drag around a shadowed card snapped to the shadow. An edge is a break
+  in the color's trend, not a distance from where the scan began.
+
+- **Calling whatever sits a point past an edge a border**: the old check compared the edge pixel
+  with the one `scale` pixels on, so Always counted an anti-aliased end (a pill read 81 wide), a
+  shadow (a 200 × 120 card read 202 × 120) and a hairline as a whole point (80 × 32 read 81 × 33).
+  A border is a line of one color no wider than a point, with a real edge behind it that settles.
+
+- **A snap that ignores Count 1px Borders**: the drag snap always took the outer box, so a field
+  80 × 32 inside a 1px border read 80 × 32 hovered and 82 × 34 dragged under Smart. The snap applies
+  the mode as a hover does (`ColorMap.snap`).
+
+- **A lone threshold on the trend**: CoreGraphics doubles a gradient's step now and then (2.5 levels
+  where its neighbors are 1.2 apart), and with dither on top one pixel lands just past 3.5 levels off
+  the trend. A miss under 5.5 has to last a second pixel; real edges do.
+
+- **Test dither added to rounded colors**: ±1 on top of 8-bit pixels puts a gradient's pixels 3
+  levels apart at its rounding steps, more than any capture does, and fails tests for no reason.
+  Dither the exact color: `Scene.image(scale:dither:)` draws at 16 bits first, then rounds with a
+  level of triangular noise, which matches the display (a flat 204 comes back 203 or 205 one time in
+  eight each).
 
 - **Activating the window that's already active**: opening an overlay under the cursor also sends
   `mouseEntered`, and the coordinators ran `activate()` for it, which shows the crosshair or preview line.
@@ -1173,7 +1259,8 @@ Bugs encountered and fixed — avoid re-introducing these:
   the menu bar's backdrop on macOS 26/27, although `ignoreShadowsDisplay` defaults to false, so the
   frozen overlay showed windows without shadows. `captureImage(in:)` (macOS 15.2+) matches
   `screencapture` pixel for pixel, still without the cursor, and is faster (~60ms vs ~170ms cold).
-  Edges now include shadows too: dragging around a window snaps to its shadow, as on screen.
+  Shadows are in the capture now. The scan passes through them (section 6): a drag around a window
+  snaps to the window, not to its shadow.
 
 - **Session starting state applied only in `activate()`**: `OverlayCoordinator.run()` calls
   `showInitialState()` on the cursor window and never `activateWindow` on it, so state synced only
@@ -1262,7 +1349,13 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] Mouse move resets skip counts
 - [ ] Arrow keys glide the arm to the new edge; moving the mouse mid-glide puts the crosshair right
 - [ ] Drag-to-select snaps to edges (the outline visibly moves), minimum 4x4px enforced
-- [ ] Dragging around a bordered button shows the same W × H as hovering inside it (Smart / Always)
+- [ ] Dragging around a bordered button shows the same W × H as hovering inside it (every mode)
+- [ ] `swift test --package-path Core` passes
+- [ ] Lines run through gradients and soft shadows and stop at the hard edge behind: a gradient
+  button reads its full size, the gap between two shadowed cards reads card to card
+- [ ] A solid shape in a native (AppKit-drawn) window reads its full size on a MacBook's own display
+- [ ] Always: no green tick on a pill's rounded end or on a shadow; a hairline border adds half a point
+- [ ] Dragging around a shadowed card or a window snaps to it, not to its shadow
 - [ ] Hover selection shows pointing hand, click removes
 - [ ] Count 1px Borders preference works: Smart / Always / Never (values smart, include, none)
 - [ ] Z cycles 1x → 2x → 4x → 1x; pixel under cursor stays put

@@ -10,5 +10,10 @@ let package = Package(
     ],
     targets: [
         .target(name: "GraticuleCore"),
+        .testTarget(
+            name: "GraticuleCoreTests",
+            dependencies: ["GraticuleCore"],
+            resources: [.copy("Fixtures")]
+        ),
     ]
 )

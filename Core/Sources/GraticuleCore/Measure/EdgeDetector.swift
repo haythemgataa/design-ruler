@@ -14,70 +14,46 @@ package final class EdgeDetector {
 
     package init() {}
 
-    /// Apply a screen capture taken before the window exists — sets colorMap. Call from main thread.
+    /// Apply a screen capture taken before the window exists. Call from main thread.
     package func applyCapture(cgImage: CGImage, screenFrame: CGRect) {
-        let pixelWidth = cgImage.width
-        let pixelHeight = cgImage.height
-        guard pixelWidth > 0, pixelHeight > 0 else { return }
-
-        var pixels = [UInt8](repeating: 0, count: pixelWidth * pixelHeight * 4)
-        guard let context = CGContext(
-            data: &pixels,
-            width: pixelWidth,
-            height: pixelHeight,
-            bitsPerComponent: 8,
-            bytesPerRow: pixelWidth * 4,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return }
-
-        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
-        colorMap = ColorMap(width: pixelWidth, height: pixelHeight,
-                            pixels: pixels, screenFrame: screenFrame)
+        colorMap = ColorMap(capture: cgImage, screenFrame: screenFrame)
     }
 
     /// Called on every mouse move. Resets skip counts, returns edges.
     /// Point is in AppKit screen coords (bottom-left origin).
     package func onMouseMoved(at appKitPoint: NSPoint) -> DirectionalEdges? {
-        skipCounts = (0, 0, 0, 0)
-        let axPoint = CoordinateConverter.appKitToAX(appKitPoint)
-        lastCursorPosition = axPoint
-        return currentEdges(at: axPoint)
+        moved(to: CoordinateConverter.appKitToAX(appKitPoint))
     }
 
-    /// Scan cached ColorMap at point (AX coords) with current skip counts.
+    /// The same, with the point in the capture's own coordinates (CG, top-left origin).
+    package func moved(to point: CGPoint) -> DirectionalEdges? {
+        skipCounts = (0, 0, 0, 0)
+        lastCursorPosition = point
+        return currentEdges(at: point)
+    }
+
+    /// Scan the capture at point (CG coords) with current skip counts. One scan serves every mode:
+    /// it finds each edge and the 1px border behind it, and the mode decides whether that counts.
     private func currentEdges(at point: CGPoint) -> DirectionalEdges? {
         guard let map = colorMap else { return nil }
+        let scan = map.scan(from: point,
+                            skipLeft: skipCounts.left, skipRight: skipCounts.right,
+                            skipTop: skipCounts.top, skipBottom: skipCounts.bottom)
         switch correctionMode {
-        case .include:
-            return map.scan(from: point, tolerance: 1,
-                            skipLeft: skipCounts.left, skipRight: skipCounts.right,
-                            skipTop: skipCounts.top, skipBottom: skipCounts.bottom,
-                            includeBorders: true)
-        case .none:
-            return map.scan(from: point, tolerance: 1,
-                            skipLeft: skipCounts.left, skipRight: skipCounts.right,
-                            skipTop: skipCounts.top, skipBottom: skipCounts.bottom,
-                            includeBorders: false)
-        case .smart:
-            return smartEdges(from: map, at: point)
+        case .include: return scan.edges(countingBorders: true)
+        case .none: return scan.edges(countingBorders: false)
+        case .smart: return smartEdges(scan, in: map.screenFrame)
         }
     }
 
-    /// Smart mode: scan twice, try all 4 per-edge combinations per axis,
+    /// Smart mode: try all 4 per-edge combinations per axis,
     /// pick the combo whose displayed dimension lands on the 4px grid.
-    private func smartEdges(from map: ColorMap, at point: CGPoint) -> DirectionalEdges {
-        let absorbed = map.scan(from: point, tolerance: 1,
-                                skipLeft: skipCounts.left, skipRight: skipCounts.right,
-                                skipTop: skipCounts.top, skipBottom: skipCounts.bottom,
-                                includeBorders: true)
-        let normal = map.scan(from: point, tolerance: 1,
-                              skipLeft: skipCounts.left, skipRight: skipCounts.right,
-                              skipTop: skipCounts.top, skipBottom: skipCounts.bottom,
-                              includeBorders: false)
+    private func smartEdges(_ scan: ColorMap.Scan, in sf: CGRect) -> DirectionalEdges {
+        let absorbed = scan.edges(countingBorders: true)
+        let normal = scan.edges(countingBorders: false)
+        let point = scan.cursor
 
         // Cursor-to-screen-boundary distances (used when an edge is nil)
-        let sf = map.screenFrame
         let fbLeft = point.x - sf.origin.x
         let fbRight = sf.origin.x + sf.width - point.x
         let fbTop = point.y - sf.origin.y
@@ -94,7 +70,7 @@ package final class EdgeDetector {
             fallbackA: fbTop, fallbackB: fbBottom
         )
 
-        return DirectionalEdges(cursorPosition: absorbed.cursorPosition,
+        return DirectionalEdges(cursorPosition: point,
                                 left: finalLeft, right: finalRight,
                                 top: finalTop, bottom: finalBottom)
     }
@@ -144,8 +120,7 @@ package final class EdgeDetector {
         changeSkip(direction, by: 1)
         let after = currentEdges(at: p)
         // No edge before or after: past the last edge. Stop at the screen edge, or presses pile up
-        // skips there that Shift+arrow has to take back one by one. Compares what's shown, not the
-        // count: Smart mode's two scans can disagree on where the last edge is
+        // skips there that Shift+arrow has to take back one by one
         if before?.edge(direction) == nil && after?.edge(direction) == nil {
             changeSkip(direction, by: -1)
             return nil
@@ -162,46 +137,20 @@ package final class EdgeDetector {
         }
     }
 
-    /// Snap a user-drawn rectangle to detected edges.
+    /// Snap a user-drawn rectangle to the object inside it.
     /// `windowRect` is in AppKit window-local coords; `screenBounds` is the screen's AppKit frame.
     /// Returns snapped rect in window-local AppKit coords, or nil if snap fails.
     package func snapSelection(windowRect: CGRect, screenBounds: CGRect) -> CGRect? {
-        guard let map = colorMap else { return nil }
-        guard let mainHeight = NSScreen.screens.first?.frame.height else { return nil }
+        // Window-local AppKit -> screen AppKit -> CG (flip Y), and back
+        let screenRect = windowRect.offsetBy(dx: screenBounds.origin.x, dy: screenBounds.origin.y)
+        guard let snapped = snap(CoordinateConverter.appKitRectToCG(screenRect)) else { return nil }
+        return CoordinateConverter.cgRectToAppKit(snapped).offsetBy(dx: -screenBounds.origin.x, dy: -screenBounds.origin.y)
+    }
 
-        // Window-local AppKit → Screen AppKit
-        let screenRect = CGRect(
-            x: screenBounds.origin.x + windowRect.origin.x,
-            y: screenBounds.origin.y + windowRect.origin.y,
-            width: windowRect.width,
-            height: windowRect.height
-        )
-
-        // Screen AppKit → AX/CG (flip Y)
-        let axRect = CGRect(
-            x: screenRect.origin.x,
-            y: mainHeight - screenRect.origin.y - screenRect.height,
-            width: screenRect.width,
-            height: screenRect.height
-        )
-
-        guard let snappedAX = map.scanInward(from: axRect) else { return nil }
-
-        // AX/CG → Screen AppKit (flip Y back)
-        let snappedScreen = CGRect(
-            x: snappedAX.origin.x,
-            y: mainHeight - snappedAX.origin.y - snappedAX.height,
-            width: snappedAX.width,
-            height: snappedAX.height
-        )
-
-        // Screen AppKit → Window-local AppKit
-        return CGRect(
-            x: snappedScreen.origin.x - screenBounds.origin.x,
-            y: snappedScreen.origin.y - screenBounds.origin.y,
-            width: snappedScreen.width,
-            height: snappedScreen.height
-        )
+    /// The same, with the rect in the capture's own coordinates (CG, top-left origin). The mode
+    /// applies here as it does to a hover, so a drag around a box reads what hovering in it reads.
+    package func snap(_ rect: CGRect) -> CGRect? {
+        colorMap?.snap(rect, borders: correctionMode)
     }
 
     /// Shift+Arrow: bring edge back closer. Returns updated edges, or nil when it's already the
