@@ -1,9 +1,9 @@
 import Foundation
 
 package struct EdgeHit {
-    package let distance: CGFloat        // points from cursor to edge
-    package let screenPosition: CGFloat  // absolute screen coord (AX coords)
-    package let borderAbsorbed: Bool     // true if a 1px border was absorbed into this measurement
+    package let distance: CGFloat        // points from the cursor's pixel to the edge
+    package let screenPosition: CGFloat  // where the edge is on its axis (CG screen coords)
+    package let borderAbsorbed: Bool     // true if a 1px border is counted in this measurement
 
     package init(distance: CGFloat, screenPosition: CGFloat, borderAbsorbed: Bool = false) {
         self.distance = distance

@@ -54,6 +54,9 @@ jobs:
             exit 1
           }
 
+      - name: Test the core
+        run: swift test --package-path Core
+
       - name: Build app (ad-hoc signed)
         run: |
           xcodebuild build \
