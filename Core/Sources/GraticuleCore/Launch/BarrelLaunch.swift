@@ -6,7 +6,7 @@ import QuartzCore
 /// ends of the scale slide onto the edges found around the cursor, where the crosshair's arms meet them.
 package final class BarrelLaunch: LaunchAnimation {
     /// Distance from the cursor to the edge on each side. The labels at the ends of the scale say it too.
-    package struct Reach {
+    package struct Reach: Equatable {
         let left: CGFloat, right: CGFloat, top: CGFloat, bottom: CGFloat
         package init(left: CGFloat, right: CGFloat, top: CGFloat, bottom: CGFloat) {
             (self.left, self.right, self.top, self.bottom) = (left, right, top, bottom)
@@ -21,11 +21,20 @@ package final class BarrelLaunch: LaunchAnimation {
         static let labelGap: (across: CGFloat, up: CGFloat) = (16, 12)
     }
 
-    private let reach: Reach
+    private var reach: Reach
 
     package init(cursor: CGPoint, scale: CGFloat, reach: Reach) {
         self.reach = reach
         super.init(cursor: cursor, scale: scale)
+    }
+
+    /// The edges are somewhere else now (text was found, and the lines pass through it): land on
+    /// them instead. Until its ends start to slide the scale looks the same wherever it is going,
+    /// so it can change course unseen; after that it stays on its way, and fades out as it was.
+    package func retarget(_ reach: Reach) {
+        guard reach != self.reach, progress < BarrelScale.slideStart else { return }
+        self.reach = reach
+        rebuild()
     }
 
     override var reveal: (from: CGFloat, to: CGFloat) { BarrelScale.reveal }
@@ -85,7 +94,9 @@ public struct BarrelScale {
     /// The first tick's height, 0...1.
     public func growth(at t: CGFloat) -> CGFloat { phase(t, delay, delay + 0.12) }
     func opening(at t: CGFloat) -> CGFloat { phase(t, delay + 0.08, delay + 0.5, Ease.outExpo) }
-    private func slide(at t: CGFloat) -> CGFloat { phase(t, 0.54 + delay, 0.86 + delay, Ease.inOut) }
+    /// When the ends of a scale with no delay start to slide. Nothing before shows where they are going.
+    static let slideStart: CGFloat = 0.54
+    private func slide(at t: CGFloat) -> CGFloat { phase(t, Self.slideStart + delay, 0.86 + delay, Ease.inOut) }
 
     /// Half the scale's length, on the low or the high side.
     func length(high isHigh: Bool, at t: CGFloat) -> CGFloat {

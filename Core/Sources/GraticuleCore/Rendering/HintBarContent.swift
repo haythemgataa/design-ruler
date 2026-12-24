@@ -102,6 +102,8 @@ package struct HintBarGlassRoot: View {
                         style.text("to reverse.")
                         zoomCap.opacity(0)
                         style.text("Toggle zoom")
+                        textCap.opacity(0)
+                        style.text("Toggle text")
                         escCap.opacity(0)
                         style.exitText("to exit.")
                     }
@@ -133,6 +135,7 @@ package struct HintBarGlassRoot: View {
                             ArrowCluster(state: state).opacity(0)
                             shiftCap.opacity(0)
                             zoomCap.opacity(0)
+                            textCap.opacity(0)
                         }
                         .padding(.horizontal, 10)
                         .frame(height: 48)
@@ -180,6 +183,10 @@ package struct HintBarGlassRoot: View {
                     zoomCap
                     if !state.isCollapsed {
                         style.text("Toggle zoom").opacity(0)
+                    }
+                    textCap
+                    if !state.isCollapsed {
+                        style.text("Toggle text").opacity(0)
                     }
                 }
                 .padding(.horizontal, state.isCollapsed ? 10 : 0)
@@ -238,6 +245,13 @@ package struct HintBarGlassRoot: View {
 
     private var zoomCap: some View {
         ZoomKeyCap(state: state)
+    }
+
+    /// T: lines pass through text, or stop at it (Measure only).
+    private var textCap: some View {
+        KeyCap(.text, symbol: "T", width: 25, height: 25,
+               symbolFont: .system(size: 13, weight: .bold, design: .rounded),
+               symbolTracking: 0, align: .center, state: state)
     }
 
     private var escCap: some View {

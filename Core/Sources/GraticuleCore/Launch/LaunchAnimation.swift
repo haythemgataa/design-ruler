@@ -25,6 +25,10 @@ package class LaunchAnimation {
     private var isRunning = false
     private var isRevealed = false
     private var revealWorkItem: DispatchWorkItem?
+    /// When it started, on `root`'s clock: every animation begins then, also one baked later.
+    private var startTime: CFTimeInterval = 0
+    /// Counts the bakes: when one's animations end or are taken off, only the last may finish the launch.
+    private var bake = 0
 
     /// Moving further than this from where it started finishes the launch. Less is a hand settling on
     /// the mouse after a keyboard shortcut.
@@ -51,6 +55,7 @@ package class LaunchAnimation {
         let animation = CAKeyframeAnimation(keyPath: keyPath)
         animation.values = (0...steps).map { value(end * CGFloat($0) / CGFloat(steps)) }
         animation.duration = length
+        animation.beginTime = startTime
         animation.calculationMode = .linear
         layer.add(animation, forKey: keyPath)
     }
@@ -61,11 +66,36 @@ package class LaunchAnimation {
         let animation = CAKeyframeAnimation(keyPath: keyPath)
         animation.values = (0..<steps).map { value(end * CGFloat($0) / CGFloat(steps)) }
         animation.duration = length
+        animation.beginTime = startTime
         animation.calculationMode = .discrete
         layer.add(animation, forKey: keyPath)
     }
 
     private var length: CFTimeInterval { DesignTokens.Animation.launch * Double(end) }
+
+    /// How far along it is, 0...1 of the launch duration.
+    var progress: CGFloat {
+        isRunning ? CGFloat((root.convertTime(CACurrentMediaTime(), from: nil) - startTime) / DesignTokens.Animation.launch) : 1
+    }
+
+    /// Bake the animation again and carry on from where it is: for a subclass whose `build` now
+    /// draws something else from here on (what it lands on has changed). Everything up to now
+    /// should come out the same, or it jumps.
+    func rebuild() {
+        guard isRunning else { return }
+        bake += 1
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock { [weak self, bake] in self?.baked(bake) }
+        for layer in root.sublayers ?? [] { layer.removeFromSuperlayer() }
+        build()
+        CATransaction.commit()
+    }
+
+    /// A bake's animations are over, or were taken off by the next bake.
+    private func baked(_ number: Int) {
+        if number == bake { finish(fades: false) }
+    }
 
     // MARK: - Running
 
@@ -74,11 +104,12 @@ package class LaunchAnimation {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         // Set before any animation is added: it only waits for the ones added after it
-        CATransaction.setCompletionBlock { [weak self] in self?.finish(fades: false) }
+        CATransaction.setCompletionBlock { [weak self, bake] in self?.baked(bake) }
         root.position = origin
         root.compositingFilter = BlendMode.difference
-        build()
         parent.insertSublayer(root, at: 0)  // under the pills
+        startTime = root.convertTime(CACurrentMediaTime(), from: nil)
+        build()
         CATransaction.commit()
 
         let item = DispatchWorkItem { [weak self] in

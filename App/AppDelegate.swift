@@ -114,6 +114,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
             self?.hotkeyController.sessionEnded()
         }
 
+        // Measure finds text with the system's text models, which the system prepares once for
+        // each app: a minute and a half, in the background. Have that over before the first overlay
+        MeasureCoordinator.prepareTextFinding()
+
         // Onboarding until it's finished. Decided once: an install from before it existed that can
         // already record the screen is set up. Never again after that, or reopening the app for the
         // permission (not a first launch, permission on) would end onboarding before its last page
@@ -141,7 +145,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUStandardUserDriverDelegat
         guard canRecordScreen() else { return }
         hotkeyController.sessionStarted(command: .measure)
         let prefs = AppPreferences.shared
-        MeasureCoordinator.shared.run(hideHintBar: !prefs.showHintBar, countsBorders: prefs.countsBorders)
+        MeasureCoordinator.shared.run(hideHintBar: !prefs.showHintBar, countsBorders: prefs.countsBorders,
+                                      passesThroughText: prefs.passesThroughText)
     }
 
     /// Starts with the remembered color and direction when Remember is on, else dynamic and vertical

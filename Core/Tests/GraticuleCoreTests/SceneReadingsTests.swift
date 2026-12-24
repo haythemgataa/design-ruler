@@ -3,6 +3,7 @@ import GraticuleCore
 
 /// Every hover and drag of every test scene, with Count 1px Borders on and off, on images
 /// made four ways: drawn in code, dithered in code, and captured from a real screen twice.
+/// Lines pass through text (the scene says where its text is); `TextTests` has text counting.
 final class SceneReadingsTests: XCTestCase {
     /// Checks one image of a scene. `dithered`: its flat colors carry a wide-gamut capture's
     /// dither, so cases that need clean pixels are left out. `spread`: also read each hover at
@@ -13,7 +14,7 @@ final class SceneReadingsTests: XCTestCase {
         if scene.needs.contains(.retina) && scale < 2 { return }
         let offsets = stride(from: -spread, through: spread, by: 0.5).map { CGFloat($0) }
         for mode in Borders.allCases {
-            let shot = Screenshot(image, scale: scale, borders: mode)
+            let shot = Screenshot(scene, image, scale: scale, borders: mode)
             for probe in scene.probes {
                 if probe.needs == .cleanPixels && dithered { continue }
                 if probe.needs == .retina && scale < 2 { continue }
@@ -22,7 +23,7 @@ final class SceneReadingsTests: XCTestCase {
                 var wrong: [String] = []
                 for dx in around { for dy in around {
                     let reading = shot.reading(at: CGPoint(x: probe.at.x + dx, y: probe.at.y + dy))
-                    if reading != probe.expect[mode] { wrong.append("\(reading?.description ?? "nothing") at \(dx), \(dy)") }
+                    if !scene.accepts(reading, at: probe, mode) { wrong.append("\(reading?.description ?? "nothing") at \(dx), \(dy)") }
                 } }
                 XCTAssert(wrong.isEmpty, "\(source), \(scene.name), \(mode): \(probe.name) should read \(probe.expect[mode]!), read \(wrong.prefix(3).joined(separator: "; "))" + (wrong.count > 3 ? " and \(wrong.count - 3) more" : ""), file: file, line: line)
             }

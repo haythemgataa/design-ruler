@@ -19,6 +19,13 @@ final class AppPreferences {
         set { UserDefaults.standard.set(newValue ? "own" : "none", forKey: "corrections") }
     }
 
+    /// Lines Pass Through Text: what a Measure session starts with. On unless switched off: a
+    /// missing key means on. T in the overlay switches it for that session only.
+    var passesThroughText: Bool {
+        get { UserDefaults.standard.object(forKey: "passesThroughText") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "passesThroughText") }
+    }
+
     /// Start Alignment Guides with `guideStyle` / `guideDirection` instead of dynamic and vertical.
     var remembersGuideStyle: Bool {
         get { UserDefaults.standard.bool(forKey: "remembersGuideStyle") }

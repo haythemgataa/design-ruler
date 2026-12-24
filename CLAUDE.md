@@ -12,6 +12,7 @@ Two tools for macOS pixel inspection and alignment verification:
 
 **Measure** — Fullscreen overlay (frozen screenshot), crosshair follows
 cursor showing detected edges in 4 directions with live "W × H" dimensions.
+Lines pass through text to the edge of what the text sits in (T makes text count).
 Arrow keys skip past edges. Drag to select regions (snap-to-edges). ESC exits.
 
 **Alignment Guides** — Fullscreen overlay, click to place guide lines
@@ -71,10 +72,11 @@ Core (Core/) — GraticuleCore, a local Swift package with no dependencies (open
       │   ├─ CursorManager.swift        — state machine, 5 states, cursorUpdate pattern
       │   └─ PermissionChecker.swift    — screen recording check/request
       ├─ Measure/
-      │   ├─ MeasureCoordinator.swift   — open class, OverlayCoordinator subclass
-      │   ├─ MeasureWindow.swift        — OverlayWindow subclass, edge detection + drag
-      │   ├─ EdgeDetector.swift         — one screen's detector: skip state, Count 1px Borders, snap
-      │   ├─ ColorMap.swift             — the capture's bytes, the edge scan (flat / trend), 1px borders and whose they are, drag snap
+      │   ├─ MeasureCoordinator.swift   — open class, OverlayCoordinator subclass; has each screen's text found once the overlay is up
+      │   ├─ MeasureWindow.swift        — OverlayWindow subclass, edge detection + drag, the fade over text, T
+      │   ├─ EdgeDetector.swift         — one screen's detector: skip state, Count 1px Borders, Lines Pass Through Text, snap
+      │   ├─ ColorMap.swift             — the capture's bytes, the edge scan (flat / trend), 1px borders and whose they are, text to pass through, drag snap
+      │   ├─ TextFinder.swift           — where the text is on a capture: Vision, in tiles, in the background; the warm-up for app launch
       │   ├─ DirectionalEdges.swift     — EdgeHit + DirectionalEdges models
       │   ├─ CrosshairView.swift        — 4 lines, cross-feet, W×H pill (via PillRenderer)
       │   ├─ SelectionManager.swift     — drag lifecycle, edge snapping, hover tracking
@@ -139,6 +141,8 @@ Scripts (scripts/)
 - Shared base classes: `OverlayCoordinator` (lifecycle) and `OverlayWindow` (window setup).
   Each command subclasses both, providing only command-specific factory/hook overrides.
 - Single class for edge detection (no ImageEdgeDetector wrapper).
+- Text is found after the overlay is up, in the background (`TextFinder`, section 6): the launch
+  never waits for it, and a session works without it (text then stops lines).
 - EdgeHit is small: `distance` and `borderAbsorbed` (a 1px border is counted: the green tick).
   `DirectionalEdges.origin` is the corner of the cursor's pixel that every distance is measured from.
 - Detection is tested without a screen: `swift test --package-path Core` (section 6).
@@ -243,6 +247,9 @@ Creating fullscreen windows steals focus — title bars gray out. Fix:
 // 9. makeKey cursor screen, showInitialState() — starts the tool's launch animation
 // 10. Signal handler, inactivity timer
 ```
+
+Measure starts looking for text when `run()` has returned (`MeasureCoordinator.findText`): `run()`
+takes the same 30 to 50 ms with it as without.
 
 `ScreenCapture.captureScreens(_:)` captures every screen concurrently in a detached task, waiting
 at most 5s for the whole batch. It captures each screen's rect with
@@ -356,6 +363,58 @@ AppKit view draws itself on a wide-gamut display, a border against its own shado
 (1 short per border) and a gap beside it can read a point or two off. A shadow with no blur
 (`0 1px 0`) is a line, and counts as one.
 
+### Text
+A label is not an edge of the button it sits in. Lines pass through text and stop at the edge of
+what the text sits in; with the cursor on a letter, the reading is that box. `TextFinder` says
+where the text is, `ColorMap.setText` decides what of it lines pass through, and the scan asks a
+mask. Lines Pass Through Text (on by default, T in the overlay) switches it: off, text stops a
+line like anything else.
+
+**Finding it** (`TextFinder`): Vision's `RecognizeTextRequest`, accurate, for its boxes only.
+- It starts when the overlay is up and runs off the main thread. Each tile's boxes go to its
+  screen's window when they are done (`MeasureWindow.addText`), which takes the reading under the
+  cursor again. Until then text stops lines. `handleExit` cancels the search, and a session
+  number keeps a late result out of the next session's windows.
+- A capture is read in tiles of at most 2600 × 1700 pixels that overlap by 80, all at once: four
+  for a MacBook's screen or a 5K one. Vision shrinks a larger image first and small text goes
+  missing (a 5K screen read whole loses a fifth of it).
+- Each tile is cut out of the capture and read on its own. With a region of interest the boxes
+  come back relative to the region, in the new API too.
+- `automaticallyDetectsLanguage` is what gets Arabic, Chinese, Japanese, Korean, Thai and Hindi
+  boxed: by default only Latin, Cyrillic and Greek are. Vision has no Hebrew.
+- Text is there 0.2 to 0.3 s after the overlay is up on a MacBook's screen. An image the size of
+  a 5K screen takes as long, but no such screen was at hand to try. Vision holds about 180 MB
+  while it works and lets it go within half a minute.
+- **The models are prepared once per app** (a cache in `~/Library/Caches/<bundle ID>`, again after
+  a macOS update): five of them, a minute and a half, during which nothing is found.
+  `MeasureCoordinator.prepareTextFinding()` reads a small image with every kind of writing at app
+  launch, in the background, so that is over before the first overlay.
+
+**What lines pass through** (`ColorMap.setText`): text that sits on one color. Each box gets a
+margin of 1.5 points (its anti-aliasing), and the pixels just around that, where no other kept
+text lies, have to be within 3 levels of each other. Text on a gradient or a photo, or with an
+edge running through it, stays in the way. This is what makes passing through safe: the first
+pixel past any text is one that was checked, so the scan is back in the area it left, and the
+text has one color to fade into (section 13).
+- Boxes are dropped in rounds: what isn't on one color goes, then the rest is looked at again
+  without it. A box with kept text all around it lies inside that text and adds nothing.
+- Boxes overlap (a line found by two tiles). The areas kept (`textAreas`) are cut so that none
+  overlap; the mask is one bit a pixel (1 MB for a MacBook's screen), so its edges are exact.
+- On twelve real pages 88% of the boxes Vision finds are kept.
+
+**In the scan** (`walk(passingText:)`): an edge on a text pixel isn't one. The scan carries on
+from the first pixel past the text with a fresh reading. A scan that starts on text leaves it
+first. With text counting, an arrow press skips a block of text at once, not a letter. A drag
+never passes through text: around a paragraph it snaps to the paragraph.
+
+Measured on a page of cards, buttons, a table and a form (light and dark): of 298 readings with
+text in the way, 14 were right before and all 298 are now; the 366 with none are unchanged.
+A mouse move costs the same without text, and about 5 µs more on a screen full of it.
+
+Limits: text Vision misses (about 3%, mostly very short runs) stops a line; so does text on
+anything but one color, such as a sidebar with the desktop showing through. An icon Vision
+takes for a letter is passed through.
+
 ### Retina Scale Factor
 ```swift
 let scale = CGFloat(pixelWidth) / screenFrame.width  // 2.0 on Retina
@@ -378,12 +437,16 @@ thin to be an area, so no press stops inside one.
 A new area always differs from the old one, so the scan would never settle, return nil, and the
 line would disappear.
 
+Text that lines pass through isn't an edge, so no press stops at it. Text that counts is skipped
+a block at a time: the next area starts past the text (lines of a paragraph that touch are one block).
+
 ### Drag Snap
 `ColorMap.snap` scans inward from 7 points on each side of the dragged rect, with the same scan as
 hovering: it passes a shadow and stops at the card or window that casts it. Each side takes its
 outermost hit (at least 2 of the 7 must find an edge, or the snap fails and the selection shakes).
 With Count 1px Borders on, the object's own 1px border is part of it, as it is for a hover inside,
-so a drag around a box reads what hovering in it reads.
+so a drag around a box reads what hovering in it reads. Text is an object to a drag, whatever
+lines do: a drag around a paragraph snaps to it.
 
 ### Screen Boundary Handling
 - Clamp cursor pixel coords: `min(max(px, 0), width - 1)`
@@ -402,7 +465,7 @@ middle of that pixel and steps from pixel to pixel; at 1x it stays on the cursor
 
 ### Tests
 `swift test --package-path Core` (CI runs it). `Tests/GraticuleCoreTests/Support/Scenes.swift`
-describes six scenes (flat cards, borders, cards on a page of the opposite tone, gradients, shadows, bordered cards with shadows) with the reading every hover and drag
+describes seven scenes (flat cards, borders, cards on a page of the opposite tone, gradients, shadows, bordered cards with shadows, text) with the reading every hover and drag
 should give with Count 1px Borders on and off. Each scene is read drawn in code at 2x and 1x, dithered in code, and from
 two captures of a MacBook Pro's display (`Fixtures/`: the scene in a web view, and drawn by an AppKit
 view, which that display's capture dithers), at a spread of cursor positions around each case.
@@ -410,6 +473,12 @@ view, which that display's capture dithers), at a spread of cursor positions aro
 - `Reports/` holds three tests that only write a table when their environment variable is set:
   readings (`READINGS=file`), arrow-key sequences (`SKIPS=file`), speed (`SPEED=1`, use `-c release`).
 - A new detection rule gets a case in `Scenes.swift` first.
+- The text scene says where its text is (`Scene.textAreas`), and the scan's tests use that, never
+  Vision: its boxes can change with the system. A reading through text is exact; one that stops
+  at text is only checked to fall short of the box, since where it stops is up to the letters
+  (`Scene.accepts`). `TextTests` has text that counts, what is kept, arrow keys and drags.
+- `TextFinderTests` runs Vision on the text scene and on six other scripts. Skipped where `CI` is
+  set. The first run on a Mac, or after a macOS update, takes a minute while the models are prepared.
 - A scene or a case says what it needs from the image (`needs`: two pixels a point, undithered
   pixels) and is left out where the image doesn't have it. `raised` (borders under shadows) needs both,
   `contrast` (borders whose color lies between the card's and the page's) two pixels a point.
@@ -564,6 +633,13 @@ When `masksToBounds = true` is needed for clipping (e.g., rounded corners),
 shadows cannot render on the same layer. Use a parent wrapper layer for the
 shadow, with the clipped content layer as a sublayer.
 
+### The Fade Over Text (MeasureWindow)
+- One plain `CALayer` per text area (a color, no contents), in a container between the screenshot
+  and the crosshair view. A few hundred of them, built once when a tile's boxes arrive: nothing
+  per mouse move, no bitmap the size of the screen
+- The container has `allowsGroupOpacity = false`: its rectangles never overlap, so fading it
+  (T) fades each by itself and needs no offscreen the size of the screen
+
 ### HintBarView (static, renders ONCE)
 - Override `wantsUpdateLayer` → `true`
 - Render into NSBitmapImageRep, set as `layer.contents`
@@ -594,8 +670,8 @@ shadow, with the clipped content layer as a sublayer.
   0.15s), both easeOut. `isAnimating` guard prevents overlapping animations.
 
 ### Modes
-- Measure mode: arrow key hints
-- Alignment Guides mode: tab, spacebar, click hints
+- Measure mode: arrow keys, Shift, Z, T ("Toggle text")
+- Alignment Guides mode: Tab, Space, Z
 
 ### Critical Setup Order
 `HintBarView.setMode()` MUST be called BEFORE `configure()`.
@@ -618,6 +694,7 @@ UserDefaults via `AppPreferences`:
 |-----|------|---------|-------------|
 | hideHintBar | Bool | false | Read and written inverted as `AppPreferences.showHintBar`: the Show Hint Bar switch (General tab, on by default) |
 | corrections | String | unset | Read and written as `AppPreferences.countsBorders`: the Count 1px Borders switch (Measure tab, on by default). "none" is off, anything else on ("own" once the switch is used), so a choice from the Smart / Always / Never menu it replaced carries over: Never as off, the other two as on |
+| passesThroughText | Bool | unset | Lines Pass Through Text (Measure tab): what a Measure session starts with. Unset means on. T in the overlay switches it for that session only |
 | remembersGuideStyle | Bool | false | Remember Color and Direction: start Guides with `guideStyle`/`guideDirection` (Alignment tab) |
 | guideStyle | String | "dynamic" | Color the last Guides session ended with (`GuideLineStyle` raw value). Saved even while Remember is off |
 | guideDirection | String | "vertical" | Direction the last Guides session ended with: vertical, horizontal. Saved even while Remember is off |
@@ -636,15 +713,21 @@ UserDefaults via `AppPreferences`:
 - **Launch**: captures all screens, fullscreen overlays appear, cursor hidden, the edges around the
   cursor are read at once, and Barrel plays: the crosshair and its pill come in halfway through
 - **Mouse move**: crosshair follows cursor, edges detected, W×H updates.
+- **Text**: lines pass through it to the edge of what it sits in, and it shows at half strength.
+  It is found a few tenths of a second after launch: the text fades, and where it was in the
+  way the arms glide on to the box. With the cursor on a letter, the reading is that box
+- **T**: text counts again (it comes back to full strength and lines stop at it), or passes
+  again. For this session and every screen; a session starts with the Lines Pass Through Text setting
 - **Arrow keys**: skip to next edge in that direction, stopping once the line reaches the
-  screen edge
+  screen edge. Text that counts is skipped a block at a time
 - **Shift+arrow**: un-skip (bring edge closer)
 - **Mouse move**: resets all skip counts
 - **Drag**: select region with snap-to-edges; the snap follows Count 1px Borders like a hover does.
-  A drag under 4x4pt is dropped; one with no object inside shakes. The zoom lens follows the drag
+  A drag under 4x4pt is dropped; one with no object inside shakes. The zoom lens follows the drag.
+  Text is an object to a drag: around a paragraph it snaps to the paragraph
 - **Hover selection**: pointing hand cursor, click to remove
 - **Scroll, pinch or Z**: zoom, a lens on the cursor up to 16x. The crosshair shows again inside
-  it, and the size sits beside it
+  it, and the size sits beside it. Text isn't faded in the lens: it shows the screenshot's pixels
 - **ESC**: exits silently, restores the cursor, closes the lens
 - **Pill flip**: animates 0.15s easeOut when swapping sides near edges
 
@@ -710,6 +793,19 @@ the arms.
 Arrow-key skips slide the arm and its end mark to the new edge over `edgeGlide` (0.12s easeOut);
 the numbers change at once. A mouse move stops it instantly.
 
+### Text Fade (MeasureWindow)
+Text that lines pass through shows at half strength: over each area lies a rectangle of the color
+the text sits on, half transparent (in the capture's own color space, or it wouldn't match). The
+letters blend halfway into their background and the background doesn't change, so no pixel of
+the screenshot is touched.
+- A tile's rectangles fade in over 0.2s when its text is found. T fades the whole container out
+  and in over 0.2s. With Reduce Motion both are instant
+- More text found later can change an area's color by a level, or cut an area up another way: a
+  rectangle already there keeps its place and its fade (they are kept by place, not color), and
+  one that takes over from another is there at once
+- When the reading under a still cursor changes (text found, T), the arms glide to their new
+  edges like an arrow-key skip (`rereadAtCursor`)
+
 ### Selection Snap (SelectionOverlay)
 When a drag-to-select snaps to a detected edge, the selection boundary
 animates to the snapped position.
@@ -757,7 +853,9 @@ family. Tuned in a browser prototype; the values live in each file's `Look`.
 - **Barrel** (Measure): one tick grows and unrolls into a scale on each axis, as if engraved around the
   loupe's barrel (positions go by `sin` of the angle, so ticks bunch up at the ends). It rolls four ticks to
   rest, then its ends slide onto the detected edges while the crosshair's arms grow to meet them. The
-  labels are the distances to the edges
+  labels are the distances to the edges. Text found on the way moves those edges: until its ends start
+  to slide (0.49s in) the scale looks the same wherever it is going, so `retarget` bakes it again for
+  the new edges on the same clock (`LaunchAnimation.rebuild`); later than that it finishes as it was
 - **Snap** (Alignment Guides): the guide cut into pieces, short near the cursor and longer further out.
   They appear from the cursor outward, each growing away from it, scattered to both sides, then snap in
   (also outward) and become the line. The five furthest near the cursor say how far off they are, counting
@@ -769,7 +867,8 @@ family. Tuned in a browser prototype; the values live in each file's `Look`.
   drawing with `hideForDrag()` / `holdForLaunch()` first
 - Every curve is baked into 60fps keyframes on the layers, played by the render server: about 2ms to
   build, 120Hz on a ProMotion display, nothing on the main thread per frame except following the mouse.
-  Layers hold their final values, so nothing jumps when the animation is removed
+  Layers hold their final values, so nothing jumps when the animation is removed. Every animation
+  begins at the launch's own start time (`beginTime`), so a second bake carries on where the first was
 - Moving up to 24pt (a hand settling after a shortcut) keeps it playing and it follows the cursor; a
   bigger move, a click or a key finishes it at once. Esc and exit remove it without handing over
 - Skipped with Reduce Motion. Other screens show nothing
@@ -860,7 +959,8 @@ private func launchMeasure() {
     guard canRecordScreen() else { return }
     hotkeyController.sessionStarted(command: .measure)
     let prefs = AppPreferences.shared
-    MeasureCoordinator.shared.run(hideHintBar: !prefs.showHintBar, countsBorders: prefs.countsBorders)
+    MeasureCoordinator.shared.run(hideHintBar: !prefs.showHintBar, countsBorders: prefs.countsBorders,
+                                  passesThroughText: prefs.passesThroughText)
 }
 
 private func launchAlignmentGuides() {
@@ -876,6 +976,9 @@ private func launchAlignmentGuides() {
 }
 ```
 
+`applicationDidFinishLaunching` also calls `MeasureCoordinator.prepareTextFinding()`: the system
+prepares Vision's text models once per app, and that should be over before the first overlay (section 6).
+
 ---
 
 ## 17. App Architecture
@@ -888,6 +991,8 @@ Session guards prevent overlapping invocations:
 - `isSessionActive` — per-coordinator instance guard
 - `OverlayCoordinator.anySessionActive` — cross-coordinator static guard
 - `CursorManager.shared.restore()` runs at the start of every new session
+
+Measure's `handleExit()` first cancels its search for text, which can still be running.
 
 `onSessionEnd` callback fires in `handleExit()` (covers ESC, inactivity timer, SIGTERM) and from
 `abortStartup()` (permission abort, no screens, nothing captured). The Guides handler also saves
@@ -949,8 +1054,9 @@ Session guards prevent overlapping invocations:
 - General: header (name with a Beta badge for 0.x versions, "Version X (build)", Check for
   Updates…), Launch at Login, Show Hint Bar, auto-update toggle, footer (copyright, View on GitHub)
 - Measure: header, Keyboard Shortcut row (recorder, footer on toggle-off / cross-switch), Measurements
-  (Count 1px Borders switch, with a short explanation of what on or off does; the footer says the green tick
-  `CrosshairView` draws marks an edge whose border was counted, with "green" in that color)
+  (Count 1px Borders switch, with a short explanation of what on or off does; Lines Pass Through Text
+  switch → `passesThroughText`, whose explanation also follows the switch and names the T key; the footer
+  says the green tick `CrosshairView` draws marks an edge whose border was counted, with "green" in that color)
 - Alignment: header, Keyboard Shortcut row (same), Guides (Remember Color and Direction →
   `remembersGuideStyle`)
 - Builds that can't update themselves (`AppBuild.canAutoUpdate` false: no Team ID, i.e. the
@@ -964,6 +1070,8 @@ Session guards prevent overlapping invocations:
 - `AppPreferences` is `@Observable` singleton with computed properties over `UserDefaults`
 - Preferences read in `AppDelegate.launchMeasure()` / `launchAlignmentGuides()` (at invocation
   time, not capture time), shared by the menu bar and hotkey callbacks
+- Lines Pass Through Text is what a session starts with. T in the overlay switches it for that
+  session only (`MeasureCoordinator` holds it for every screen) and never writes the setting
 - Remember Color and Direction: on → `launchAlignmentGuides()` passes `guideStyle`/`guideDirection`
   to `run(hideHintBar:style:direction:)`; off → "dynamic"/"vertical". The last-used values are saved
   on every session end, so turning it on resumes them. The 3-argument `run` also sets the current
@@ -1412,6 +1520,45 @@ Bugs encountered and fixed — avoid re-introducing these:
   the release SDK (`vtool -set-build-version macos 26.0 26.5 -replace`, then re-sign ad hoc),
   before judging layout from its binary.
 
+- **Reading a whole screen with Vision**: it shrinks a large image before reading it, and small text
+  goes missing: read whole, a 5120 × 2880 capture loses 34 of 190 text runs, and the fast level
+  loses more than half on a MacBook's screen. Read tiles of at most 2600 × 1700 pixels
+  (`TextFinder.tiles`). Cut each tile out instead of setting a region of interest: with one, boxes
+  come back relative to the region, in `RecognizeTextRequest` as in `VNRecognizeTextRequest`.
+
+- **Vision's defaults for other writing**: without `automaticallyDetectsLanguage` it boxes Latin,
+  Cyrillic and Greek only: no Arabic, Chinese, Japanese, Korean, Thai or Hindi. With it they are
+  found, for up to 0.1 s more per tile. Hebrew isn't found either way.
+
+- **Counting on Vision to be ready**: the system prepares each text model the first time a program
+  asks for it, and again after a macOS update: about 45 s for the three that Latin text takes, a
+  minute and a half for all five. The cache is per program (`~/Library/Caches/<bundle ID or
+  executable name>/com.apple.e5rt.e5bundlecache/<macOS build>`), so a test tool, `xctest` and the
+  app each pay it once. Until a model is ready every request in the process waits behind it:
+  sessions get no text at all. The app prepares them at launch (`prepareTextFinding`); a new
+  measuring tool has to read something first and wait, or its timings mean nothing. Model
+  preparation aside, a first request in a process takes about 0.15 s longer than later ones, and
+  Vision lets go of what it loaded after half a minute.
+
+- **Dropping a text box because the box next to it failed**: a box's surroundings are judged where
+  no other box lies. In one pass, a box whose surroundings were all under another box was dropped
+  along with that box when it failed (a box over the whole capture emptied the list). What isn't on
+  one color goes first; only then, what kept text surrounds (`ColorMap.setText`).
+
+- **Keeping the fade's rectangles by color**: more text found nearby moves an area's color by a
+  level (its surroundings are judged where no other text is), and a rectangle looked up by place
+  and color was then made again, at full strength at once, while its neighbors were still fading
+  in. They are kept by place (`TextArea.place`).
+
+- **A text mask coarser than the pixels**: a mask of one byte per 4 × 4 pixels would put the far
+  side of some text up to 3 pixels past where its surroundings were checked: on a tight badge that
+  is past the badge's own edge, and the line would run on. One bit a pixel costs a megabyte a
+  screen and makes the first pixel past any text one that was checked.
+
+- **Measuring `run()` or the overlay from a new binary without thinking of its first run**: the
+  first session of a process takes 100 to 190 ms in `run()` (30 to 50 after), and see the model
+  preparation above. Compare like with like: the same session number, alternating builds.
+
 ---
 
 ## 19. Testing Checklist
@@ -1444,6 +1591,22 @@ Bugs encountered and fixed — avoid re-introducing these:
   between two such cards reads card to card; a drag around one reads what a hover inside reads
 - [ ] Dragging around a shadowed card or a window snaps to it, not to its shadow
 - [ ] Hover selection shows pointing hand, click removes
+- [ ] Text fades to half strength a moment after the overlay opens, in light and dark pages alike,
+  with no box or halo around it; text on a photo or a gradient stays as it is
+- [ ] With the cursor in a button's padding, on its label, or beside a paragraph, W × H is the
+  button's or the card's: the lines run through the text, with no end mark on it
+- [ ] Opening Measure with text in the way: the crosshair comes in on the box behind the text, and
+  Barrel's ends land on its end marks
+- [ ] T brings the text back to full strength and lines stop at it; an arrow press then skips a
+  whole label or paragraph; T again fades it and passes through. Holding T does nothing more.
+  T works by letter on AZERTY/QWERTZ
+- [ ] Dragging around a paragraph snaps to the paragraph, with text passing or counting
+- [ ] In the zoom lens text shows at full strength
+- [ ] Lines Pass Through Text off in Settings: a session opens with text at full strength and
+  stopping lines; T still switches it, and the next session starts off again
+- [ ] On a second screen the text fades too, and T switches both screens
+- [ ] First launch after an install or a macOS update: the app works at once; text starts
+  passing within a minute and a half (the models being prepared), in an open session too
 - [ ] Count 1px Borders on: a bordered box reads its outer size whatever the number (101 wide reads
   101), green ticks at both ends, square and rounded corners alike; a gap between two bordered
   boxes reads the gap, no ticks; a divider (a header's bottom line, a sidebar's edge, a table's
@@ -1487,7 +1650,8 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] The zoom's level shows under the lens; the hint bar's Z keycap flashes it on each Z press
 - [ ] Nothing outside the lens scales or moves when zooming
 - [ ] Hint bar expanded → collapsed after 3s: the glass morphs from one bar into two, with the tool's
-  own keycaps (arrows and Shift for Measure, Tab and Space for Alignment Guides)
+  own keycaps (arrows, Shift and T for Measure, Tab and Space for Alignment Guides); the T keycap
+  dips on a press, and the expanded bar fits a 1280pt-wide screen
 - [ ] Hint bar at bottom, shifts to top when cursor near bottom
 - [ ] Hint bar clears MacBook notch when at top
 - [ ] Show Hint Bar preference works (both commands), on by default
@@ -1545,8 +1709,8 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] Section footers line up with the section headers and the rows' titles
 - [ ] Switching tabs resizes the window to the tab (animated, top edge fixed; instant with Reduce
   Motion), no tab clipped; opens at the right height with no jump
-- [ ] Changing Show Hint Bar or Count 1px Borders in Settings takes effect on next session; Show Hint Bar is on
-  by default, and a Hide Hint Bar choice from an older version carries over (inverted)
+- [ ] Changing Show Hint Bar, Count 1px Borders or Lines Pass Through Text in Settings takes effect on next
+  session; Show Hint Bar is on by default, and a Hide Hint Bar choice from an older version carries over (inverted)
 - [ ] Remember Color and Direction off: every Guides session starts dynamic + vertical
 - [ ] Remember on: Guides start with the last session's color and direction on every screen (preview
   line, resize cursor, position pill), also after quitting and relaunching the app
@@ -1563,6 +1727,8 @@ Bugs encountered and fixed — avoid re-introducing these:
   Smart and Always as on
 - [ ] Count 1px Borders' explanation follows the switch; the footer's "green" matches the
   overlay's green tick
+- [ ] Lines Pass Through Text is a switch under it, on by default; its explanation follows the
+  switch and names the T key
 - [ ] Shortcut recorders in the Measure and Alignment tabs accept key combinations
 - [ ] Assigned hotkey fires from any external app (Figma, Finder, etc.)
 - [ ] Same hotkey while overlay active toggles it off

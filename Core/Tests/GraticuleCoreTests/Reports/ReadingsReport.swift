@@ -22,7 +22,7 @@ final class ReadingsReport: XCTestCase {
         print("kind\tscene\tname\ttopic\tmode\texpected\t" + sources.map(\.0).joined(separator: "\t") + "\twhere")
         for scene in Scene.all {
             for mode in Borders.allCases {
-                let shots = sources.map { $0.1(scene).map { Screenshot($0.0, scale: $0.1, borders: mode) } }
+                let shots = sources.map { $0.1(scene).map { Screenshot(scene, $0.0, scale: $0.1, borders: mode) } }
                 for probe in scene.probes {
                     let got = shots.map { $0?.reading(at: probe.at).map(\.description) ?? "-" }
                     print("hover\t\(scene.name)\t\(probe.name)\t\(probe.topic.rawValue)\t\(mode.rawValue)\t\(probe.expect[mode]!)\t" + got.joined(separator: "\t") + "\t\(probe.at.x),\(probe.at.y)")
