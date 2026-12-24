@@ -1,7 +1,8 @@
 import XCTest
 import GraticuleCore
 
-/// What the detector costs: taking in a full-screen capture (once, at launch) and one mouse move.
+/// What the detector costs: taking in a full-screen capture (once, at launch), one mouse move,
+/// and reading a screen's ink (once, in the background).
 /// Not a pass/fail test: run it with `SPEED=1 swift test -c release --package-path Core --filter SpeedReport`.
 final class SpeedReport: XCTestCase {
     func testPrintSpeed() throws {
@@ -41,8 +42,7 @@ final class SpeedReport: XCTestCase {
             print(line)
         }
 
-        // A screen full of text: the text scene tiled, with its text handed over a quarter of the
-        // screen at a time, as a text finder does
+        // A screen full of text: the text scene tiled
         let scene = Scene.text
         let tile = Fixture.image(scene: scene.name, tag: "web-builtin") ?? scene.image(scale: 2)
         let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
@@ -66,14 +66,21 @@ final class SpeedReport: XCTestCase {
             for point in points { _ = detector.moved(to: point) }
             return (CFAbsoluteTimeGetCurrent() - start) * 1_000_000 / Double(points.count)
         }
-        var line = String(format: "text: one move before any text is known %.1f µs;", oneMove())
-        var takeIn: [Double] = []
-        for quarter in 0..<4 {
-            let start = CFAbsoluteTimeGetCurrent()
-            detector.addText(boxes.enumerated().filter { $0.offset % 4 == quarter }.map(\.element))
-            takeIn.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
-        }
-        line += " take in \(boxes.count) boxes in 4 parts \(takeIn.map { String(format: "%.1f", $0) }.joined(separator: " ")) ms, \(detector.textAreas.count) areas kept;"
+        var line = String(format: "text: one move before any ink is known %.1f µs;", oneMove())
+        // What the app does off the main thread: read the capture's ink, then work out the mask,
+        // first from the small marks alone and then with the finder's boxes
+        var start = CFAbsoluteTimeGetCurrent()
+        let ink = Ink(try XCTUnwrap(detector.pixels))
+        line += String(format: " read the ink %.0f ms;", (CFAbsoluteTimeGetCurrent() - start) * 1000)
+        start = CFAbsoluteTimeGetCurrent()
+        let alone = ink.text(in: [])
+        line += String(format: " its marks alone %.1f ms (%d areas);", (CFAbsoluteTimeGetCurrent() - start) * 1000, alone.areas.count)
+        start = CFAbsoluteTimeGetCurrent()
+        let mask = ink.text(in: boxes)
+        line += String(format: " with %d boxes %.1f ms (%d areas);", boxes.count, (CFAbsoluteTimeGetCurrent() - start) * 1000, mask.areas.count)
+        start = CFAbsoluteTimeGetCurrent()
+        detector.setText(mask)
+        line += String(format: " handed over in %.2f ms;", (CFAbsoluteTimeGetCurrent() - start) * 1000)
         line += String(format: " one move through text %.1f µs,", oneMove())
         detector.passesThroughText = false
         line += String(format: " with text counting %.1f µs", oneMove())

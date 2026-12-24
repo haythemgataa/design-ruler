@@ -46,7 +46,7 @@ Freeze your screen and measure pixel distances between any two edges — instant
 - **Automatic edge detection** scans outward from your cursor in all 4 directions
 - **Live W × H pill** updates as you move, showing exact pixel dimensions
 - **Crosshair renders in difference blend mode** — always visible on light and dark backgrounds
-- **Lines pass through text** — a label isn't an edge of its button: lines run through text to the edge of what it sits in, wherever you point. Text that lines pass through shows faded; press **T** to make it count again
+- **Lines pass through text and icons** — a label isn't an edge of its button, and neither is the icon beside it: lines run through both to the edge of what they sit in, wherever you point. What lines pass through shows faded; press **T** to make it count again
 - **Arrow keys** skip to the next detected edge; **Shift + Arrow** brings it back
 - **Drag to select a region** — snaps to detected edges, shakes if too small
 - **Hover a selection** and click to remove it
@@ -124,7 +124,7 @@ Signed releases update themselves with [Sparkle](https://sparkle-project.org), a
 | Check for Updates Automatically | General | On / Off | Sparkle automatic update checks |
 | Measure Shortcut | Measure | Key combo | Global hotkey for Measure |
 | Count 1px Borders | Measure | On (default) / Off | A box measures with its own 1px border, not its neighbors' or a divider; off, no border counts. A green tick marks an edge where a border was counted |
-| Lines Pass Through Text | Measure | On (default) / Off | Lines run through text to the edge of what it sits in, and that text shows faded; off, they stop at it. **T** in the overlay switches it for the session. Text is found on your Mac with Apple's Vision; the first time after installing or a macOS update it takes about a minute and a half before it starts |
+| Lines Pass Through Text | Measure | On (default) / Off | Lines run through text and icons to the edge of what they sit in, and those show faded; off, lines stop at them. **T** in the overlay switches it for the session. A plain filled square or circle (a color swatch, a status dot) is a box and always stops a line. Everything is found on your Mac: icons and ordinary text from the pixels, large headlines with Apple's Vision, which takes about a minute and a half to get ready the first time after installing or a macOS update |
 | Alignment Guides Shortcut | Alignment | Key combo | Global hotkey for Alignment Guides |
 | Remember Color and Direction | Alignment | On / Off (default) | Start each session with the guide color and direction you used last |
 
@@ -140,7 +140,7 @@ Signed releases update themselves with [Sparkle](https://sparkle-project.org), a
 | Shift + Arrow | Un-skip (move edge closer) |
 | Mouse move | Reset all skip counts |
 | Drag | Select a region (snaps to edges) |
-| T | Text counts, or lines pass through it |
+| T | Text and icons count, or lines pass through them |
 | Z | Step the zoom (2x → 4x → 8x → 16x → 1x) |
 | ESC | Exit |
 

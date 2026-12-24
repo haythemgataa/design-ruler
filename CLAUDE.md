@@ -12,7 +12,7 @@ Two tools for macOS pixel inspection and alignment verification:
 
 **Measure** — Fullscreen overlay (frozen screenshot), crosshair follows
 cursor showing detected edges in 4 directions with live "W × H" dimensions.
-Lines pass through text to the edge of what the text sits in (T makes text count).
+Lines pass through text and icons to the edge of what they sit in (T makes them count).
 Arrow keys skip past edges. Drag to select regions (snap-to-edges). ESC exits.
 
 **Alignment Guides** — Fullscreen overlay, click to place guide lines
@@ -72,11 +72,12 @@ Core (Core/) — GraticuleCore, a local Swift package with no dependencies (open
       │   ├─ CursorManager.swift        — state machine, 5 states, cursorUpdate pattern
       │   └─ PermissionChecker.swift    — screen recording check/request
       ├─ Measure/
-      │   ├─ MeasureCoordinator.swift   — open class, OverlayCoordinator subclass; has each screen's text found once the overlay is up
-      │   ├─ MeasureWindow.swift        — OverlayWindow subclass, edge detection + drag, the fade over text, T
+      │   ├─ MeasureCoordinator.swift   — open class, OverlayCoordinator subclass; has each screen's text and icons found once the overlay is up
+      │   ├─ MeasureWindow.swift        — OverlayWindow subclass, edge detection + drag, the fade over text and icons, T
       │   ├─ EdgeDetector.swift         — one screen's detector: skip state, Count 1px Borders, Lines Pass Through Text, snap
-      │   ├─ ColorMap.swift             — the capture's bytes, the edge scan (flat / trend), 1px borders and whose they are, text to pass through, drag snap
-      │   ├─ TextFinder.swift           — where the text is on a capture: Vision, in tiles, in the background; the warm-up for app launch
+      │   ├─ ColorMap.swift             — the capture's bytes, the edge scan (flat / trend), 1px borders and whose they are, the mask of what lines pass through, drag snap
+      │   ├─ Ink.swift                  — what sits on one ground in a capture: its smooth areas, the small marks on them (letters, icons), the mask and the rectangles to fade
+      │   ├─ TextFinder.swift           — where the text is on a capture (Vision, in tiles), put together with its ink in the background; the warm-up for app launch
       │   ├─ DirectionalEdges.swift     — EdgeHit + DirectionalEdges models
       │   ├─ CrosshairView.swift        — 4 lines, cross-feet, W×H pill (via PillRenderer)
       │   ├─ SelectionManager.swift     — drag lifecycle, edge snapping, hover tracking
@@ -141,8 +142,8 @@ Scripts (scripts/)
 - Shared base classes: `OverlayCoordinator` (lifecycle) and `OverlayWindow` (window setup).
   Each command subclasses both, providing only command-specific factory/hook overrides.
 - Single class for edge detection (no ImageEdgeDetector wrapper).
-- Text is found after the overlay is up, in the background (`TextFinder`, section 6): the launch
-  never waits for it, and a session works without it (text then stops lines).
+- Text and icons are found after the overlay is up, in the background (`Ink`, `TextFinder`,
+  section 6): the launch never waits for them, and a session works without (they then stop lines).
 - EdgeHit is small: `distance` and `borderAbsorbed` (a 1px border is counted: the green tick).
   `DirectionalEdges.origin` is the corner of the cursor's pixel that every distance is measured from.
 - Detection is tested without a screen: `swift test --package-path Core` (section 6).
@@ -248,7 +249,7 @@ Creating fullscreen windows steals focus — title bars gray out. Fix:
 // 10. Signal handler, inactivity timer
 ```
 
-Measure starts looking for text when `run()` has returned (`MeasureCoordinator.findText`): `run()`
+Measure starts looking for text and icons when `run()` has returned (`MeasureCoordinator.findText`): `run()`
 takes the same 30 to 50 ms with it as without.
 
 `ScreenCapture.captureScreens(_:)` captures every screen concurrently in a detached task, waiting
@@ -363,18 +364,54 @@ AppKit view draws itself on a wide-gamut display, a border against its own shado
 (1 short per border) and a gap beside it can read a point or two off. A shadow with no blur
 (`0 1px 0`) is a line, and counts as one.
 
-### Text
-A label is not an edge of the button it sits in. Lines pass through text and stop at the edge of
-what the text sits in; with the cursor on a letter, the reading is that box. `TextFinder` says
-where the text is, `ColorMap.setText` decides what of it lines pass through, and the scan asks a
-mask. Lines Pass Through Text (on by default, T in the overlay) switches it: off, text stops a
-line like anything else.
+### Text and Icons
+A label is not an edge of the button it sits in, and neither is the icon beside it. Lines pass
+through both and stop at the edge of what they sit in; with the cursor on a letter or an icon, the
+reading is that box. `Ink` reads from the capture which pixels are ink, `TextFinder` says where
+the text is, and the scan asks a mask. Lines Pass Through Text (on by default, T in the overlay)
+switches it: off, text and icons stop a line like anything else.
 
-**Finding it** (`TextFinder`): Vision's `RecognizeTextRequest`, accurate, for its boxes only.
-- It starts when the overlay is up and runs off the main thread. Each tile's boxes go to its
-  screen's window when they are done (`MeasureWindow.addText`), which takes the reading under the
-  cursor again. Until then text stops lines. `handleExit` cancels the search, and a session
-  number keeps a late result out of the next session's windows.
+**Ink** (`Ink`): what sits on one ground, read from the pixels.
+- The capture is cut into its smooth areas: a pixel belongs with the one beside it or above it
+  where they are within 2 levels on every channel. A flat fill, a gentle gradient and the
+  capture's dither are each one area (the dither puts up to one neighbor in ten 2 levels off).
+- A mark is whatever a single area surrounds completely: small areas that touch, corners included
+  (a letter's strokes, its anti-aliasing, the counters inside it), with the same area on every
+  side. What it is doesn't matter, only that its ground carries on all around it: a line that
+  passes it is back where it was.
+- A small mark is ink without being told: no larger than 22 points either way. A letter, an
+  icon, a bullet, a checkbox. It has to stand out by 4 levels, and by more than its ground varies
+  around it, and be a point's worth of pixels at least (4 at 2x: less is a photo's grain).
+- Not ink, however small: a plain filled rectangle, rounded rectangle or circle 6 points or more
+  across (a swatch, a dot, a knob: boxes to measure), and a cell of a grid (a point and a half
+  out from a mark, its ground has to be a good share of what there is; around a cell there are
+  the grid's lines and then other cells). A plain shape is one color inside, reaches the middle
+  of all four sides of its box, has its corners cut alike, and holds nothing but that color and
+  its blend into the ground: an outline around something else isn't one, so a checkbox is ink
+  whether ticked or not.
+- Larger letters take the text finder. In a box it found, the ground is the area most of the
+  box is (30% of it at least), and whatever else starts in the box and ends within reach of it
+  (0.3 of its height) is ink, at any size. The box only says where to look: Vision draws it a
+  few pixels loose or tight, into the icon beside a label or out of the badge around one. What
+  runs on past its reach isn't taken: the badge's edge, the card beyond.
+- Marks in a row on one ground (a word, a line, a label and its icon) become one rectangle. One
+  that holds nothing but its marks and their ground is passed whole, so a scan jumps a line of
+  text at once, and fades as one where that ground is one color (within 3 levels, the fringe
+  next to the ink left out). Otherwise each mark is taken by itself. The pixel of ground next to
+  ink is its fringe and is passed with it.
+- The mask is one bit a pixel (1 MB for a MacBook's screen), so its edges are exact; the
+  rectangles to fade (`TextMask.areas`) are cut so that none overlap.
+- Reading a MacBook's screen takes 50 to 90 ms and the mask 5 to 40 ms more, off the main thread.
+  It holds 4 bytes a pixel while it works (31 MB), let go once the mask is handed over.
+
+**Finding text** (`TextFinder`): Vision's `RecognizeTextRequest`, accurate, for its boxes only.
+- It starts when the overlay is up. `Ink` reads each capture on a queue of its own while Vision
+  reads its text, and each screen's window gets one mask of both (`MeasureWindow.setText`), then
+  takes the reading under the cursor again. Until then text and icons stop lines. `handleExit`
+  cancels the search, and a session number keeps a late result out of the next session's windows.
+- The small marks go out alone, ahead of the whole mask, only if Vision is late (0.6 s) or not
+  ready. Alone they leave out bold words whose letters touch, which would fade a moment after
+  the rest.
 - A capture is read in tiles of at most 2600 × 1700 pixels that overlap by 80, all at once: four
   for a MacBook's screen or a 5K one. Vision shrinks a larger image first and small text goes
   missing (a 5K screen read whole loses a fifth of it).
@@ -382,38 +419,29 @@ line like anything else.
   come back relative to the region, in the new API too.
 - `automaticallyDetectsLanguage` is what gets Arabic, Chinese, Japanese, Korean, Thai and Hindi
   boxed: by default only Latin, Cyrillic and Greek are. Vision has no Hebrew.
-- Text is there 0.2 to 0.3 s after the overlay is up on a MacBook's screen. An image the size of
-  a 5K screen takes as long, but no such screen was at hand to try. Vision holds about 180 MB
-  while it works and lets it go within half a minute.
+- The mask is there 0.35 to 0.4 s after the overlay is up on a MacBook's screen full of text (0.5 s
+  in a process's first session). Vision holds about 180 MB while it works and lets it go within
+  half a minute.
 - **The models are prepared once per app** (a cache in `~/Library/Caches/<bundle ID>`, again after
-  a macOS update): five of them, a minute and a half, during which nothing is found.
-  `MeasureCoordinator.prepareTextFinding()` reads a small image with every kind of writing at app
-  launch, in the background, so that is over before the first overlay.
+  a macOS update): five of them, a minute and a half. A request made meanwhile doesn't return and
+  holds its thread, so only one is ever made: `MeasureCoordinator.prepareTextFinding()` reads a
+  small image with every kind of writing at app launch, and no session asks Vision anything until
+  that is back. A session before then gets its small marks, about 0.1 s after the overlay is up.
 
-**What lines pass through** (`ColorMap.setText`): text that sits on one color. Each box gets a
-margin of 1.5 points (its anti-aliasing), and the pixels just around that, where no other kept
-text lies, have to be within 3 levels of each other. Text on a gradient or a photo, or with an
-edge running through it, stays in the way. This is what makes passing through safe: the first
-pixel past any text is one that was checked, so the scan is back in the area it left, and the
-text has one color to fade into (section 13).
-- Boxes are dropped in rounds: what isn't on one color goes, then the rest is looked at again
-  without it. A box with kept text all around it lies inside that text and adds nothing.
-- Boxes overlap (a line found by two tiles). The areas kept (`textAreas`) are cut so that none
-  overlap; the mask is one bit a pixel (1 MB for a MacBook's screen), so its edges are exact.
-- On twelve real pages 88% of the boxes Vision finds are kept.
-
-**In the scan** (`walk(passingText:)`): an edge on a text pixel isn't one. The scan carries on
-from the first pixel past the text with a fresh reading. A scan that starts on text leaves it
-first. With text counting, an arrow press skips a block of text at once, not a letter. A drag
-never passes through text: around a paragraph it snaps to the paragraph.
+**In the scan** (`walk(passingText:)`): an edge on a pixel of the mask isn't one. The scan carries
+on from the first pixel past the ink with a fresh reading. A scan that starts on ink leaves it
+first. With text counting, an arrow press skips a line of text at once, not a letter. A drag
+never passes through ink: around a paragraph it snaps to the paragraph, around an icon to the icon.
 
 Measured on a page of cards, buttons, a table and a form (light and dark): of 298 readings with
-text in the way, 14 were right before and all 298 are now; the 366 with none are unchanged.
-A mouse move costs the same without text, and about 5 µs more on a screen full of it.
+text in the way, 14 were right before and all 298 are now (288 from the small marks alone); the
+366 with none are unchanged. On twelve real pages, 836 of the 870 runs of text the DOM lists are
+passed (the rest show nothing, or are passed in part), and the icons with them.
+A mouse move costs the same without ink, and about 6 µs more on a screen full of it.
 
-Limits: text Vision misses (about 3%, mostly very short runs) stops a line; so does text on
-anything but one color, such as a sidebar with the desktop showing through. An icon Vision
-takes for a letter is passed through.
+Limits: letters larger than 22 points that Vision has no box for stop a line; so does anything on
+no one ground, such as stripes or a photo. A small box that isn't a plain shape is passed like an
+icon: a checkbox, a small avatar, a key cap. T makes all of it count.
 
 ### Retina Scale Factor
 ```swift
@@ -437,15 +465,15 @@ thin to be an area, so no press stops inside one.
 A new area always differs from the old one, so the scan would never settle, return nil, and the
 line would disappear.
 
-Text that lines pass through isn't an edge, so no press stops at it. Text that counts is skipped
-a block at a time: the next area starts past the text (lines of a paragraph that touch are one block).
+Ink that lines pass through isn't an edge, so no press stops at it. Ink that counts is skipped
+a block at a time: the next area starts past it. A line of text is one block, and so is a label with its icon.
 
 ### Drag Snap
 `ColorMap.snap` scans inward from 7 points on each side of the dragged rect, with the same scan as
 hovering: it passes a shadow and stops at the card or window that casts it. Each side takes its
 outermost hit (at least 2 of the 7 must find an edge, or the snap fails and the selection shakes).
 With Count 1px Borders on, the object's own 1px border is part of it, as it is for a hover inside,
-so a drag around a box reads what hovering in it reads. Text is an object to a drag, whatever
+so a drag around a box reads what hovering in it reads. Text and icons are objects to a drag, whatever
 lines do: a drag around a paragraph snaps to it.
 
 ### Screen Boundary Handling
@@ -465,7 +493,7 @@ middle of that pixel and steps from pixel to pixel; at 1x it stays on the cursor
 
 ### Tests
 `swift test --package-path Core` (CI runs it). `Tests/GraticuleCoreTests/Support/Scenes.swift`
-describes seven scenes (flat cards, borders, cards on a page of the opposite tone, gradients, shadows, bordered cards with shadows, text) with the reading every hover and drag
+describes eight scenes (flat cards, borders, cards on a page of the opposite tone, gradients, shadows, bordered cards with shadows, text, marks) with the reading every hover and drag
 should give with Count 1px Borders on and off. Each scene is read drawn in code at 2x and 1x, dithered in code, and from
 two captures of a MacBook Pro's display (`Fixtures/`: the scene in a web view, and drawn by an AppKit
 view, which that display's capture dithers), at a spread of cursor positions around each case.
@@ -473,10 +501,16 @@ view, which that display's capture dithers), at a spread of cursor positions aro
 - `Reports/` holds three tests that only write a table when their environment variable is set:
   readings (`READINGS=file`), arrow-key sequences (`SKIPS=file`), speed (`SPEED=1`, use `-c release`).
 - A new detection rule gets a case in `Scenes.swift` first.
-- The text scene says where its text is (`Scene.textAreas`), and the scan's tests use that, never
-  Vision: its boxes can change with the system. A reading through text is exact; one that stops
-  at text is only checked to fall short of the box, since where it stops is up to the letters
-  (`Scene.accepts`). `TextTests` has text that counts, what is kept, arrow keys and drags.
+- The text and marks scenes say where their text is (`Scene.textAreas`), and the scan's tests use
+  that, never Vision: its boxes can change with the system. The marks scene has icons put together
+  from small boxes, the things that look like icons and aren't (a swatch, a dot, a badge, a grid),
+  and boxes as Vision draws them, into an icon and out of a badge (`Label.spare`). A reading
+  through ink is exact; one that stops at it is only checked to fall short of the box, since
+  where it stops is up to the letters (`Scene.accepts`). `TextTests` has ink that counts, what is
+  ink and what isn't, arrow keys and drags.
+- Every `Screenshot` in the tests reads its image's ink, as the app does once the overlay is up
+  (`text: nil` for a capture nothing is known about yet). That takes half a second an image in a
+  debug build, so the helper keeps the ink of the images it read last.
 - `TextFinderTests` runs Vision on the text scene and on six other scripts. Skipped where `CI` is
   set. The first run on a Mac, or after a macOS update, takes a minute while the models are prepared.
 - A scene or a case says what it needs from the image (`needs`: two pixels a point, undithered
@@ -633,10 +667,10 @@ When `masksToBounds = true` is needed for clipping (e.g., rounded corners),
 shadows cannot render on the same layer. Use a parent wrapper layer for the
 shadow, with the clipped content layer as a sublayer.
 
-### The Fade Over Text (MeasureWindow)
-- One plain `CALayer` per text area (a color, no contents), in a container between the screenshot
-  and the crosshair view. A few hundred of them, built once when a tile's boxes arrive: nothing
-  per mouse move, no bitmap the size of the screen
+### The Fade Over Text and Icons (MeasureWindow)
+- One plain `CALayer` per rectangle of ink (a color, no contents), in a container between the
+  screenshot and the crosshair view. A few hundred of them, built when the screen's mask arrives:
+  nothing per mouse move, no bitmap the size of the screen
 - The container has `allowsGroupOpacity = false`: its rectangles never overlap, so fading it
   (T) fades each by itself and needs no offscreen the size of the screen
 
@@ -713,18 +747,19 @@ UserDefaults via `AppPreferences`:
 - **Launch**: captures all screens, fullscreen overlays appear, cursor hidden, the edges around the
   cursor are read at once, and Barrel plays: the crosshair and its pill come in halfway through
 - **Mouse move**: crosshair follows cursor, edges detected, W×H updates.
-- **Text**: lines pass through it to the edge of what it sits in, and it shows at half strength.
-  It is found a few tenths of a second after launch: the text fades, and where it was in the
-  way the arms glide on to the box. With the cursor on a letter, the reading is that box
-- **T**: text counts again (it comes back to full strength and lines stop at it), or passes
-  again. For this session and every screen; a session starts with the Lines Pass Through Text setting
+- **Text and icons**: lines pass through them to the edge of what they sit in, and they show at
+  half strength. They are found a few tenths of a second after launch: they fade, and where one
+  was in the way the arms glide on to the box. With the cursor on a letter or an icon, the reading
+  is that box. A plain swatch or dot is a box itself: it stays, and stops a line
+- **T**: text and icons count again (they come back to full strength and lines stop at them), or
+  pass again. For this session and every screen; a session starts with the Lines Pass Through Text setting
 - **Arrow keys**: skip to next edge in that direction, stopping once the line reaches the
-  screen edge. Text that counts is skipped a block at a time
+  screen edge. Text that counts is skipped a line or a label at a time
 - **Shift+arrow**: un-skip (bring edge closer)
 - **Mouse move**: resets all skip counts
 - **Drag**: select region with snap-to-edges; the snap follows Count 1px Borders like a hover does.
   A drag under 4x4pt is dropped; one with no object inside shakes. The zoom lens follows the drag.
-  Text is an object to a drag: around a paragraph it snaps to the paragraph
+  Text and icons are objects to a drag: around a paragraph it snaps to the paragraph
 - **Hover selection**: pointing hand cursor, click to remove
 - **Scroll, pinch or Z**: zoom, a lens on the cursor up to 16x. The crosshair shows again inside
   it, and the size sits beside it. Text isn't faded in the lens: it shows the screenshot's pixels
@@ -794,16 +829,17 @@ Arrow-key skips slide the arm and its end mark to the new edge over `edgeGlide` 
 the numbers change at once. A mouse move stops it instantly.
 
 ### Text Fade (MeasureWindow)
-Text that lines pass through shows at half strength: over each area lies a rectangle of the color
-the text sits on, half transparent (in the capture's own color space, or it wouldn't match). The
-letters blend halfway into their background and the background doesn't change, so no pixel of
-the screenshot is touched.
-- A tile's rectangles fade in over 0.2s when its text is found. T fades the whole container out
+Text and icons that lines pass through show at half strength: over each rectangle of ink lies a
+rectangle of the color it sits on, half transparent (in the capture's own color space, or it
+wouldn't match). The ink blends halfway into its background and the background doesn't change, so
+no pixel of the screenshot is touched. Ink on a gradient fades a letter at a time, each into the
+color around it.
+- The rectangles fade in over 0.2s when the screen's mask arrives. T fades the whole container out
   and in over 0.2s. With Reduce Motion both are instant
-- More text found later can change an area's color by a level, or cut an area up another way: a
-  rectangle already there keeps its place and its fade (they are kept by place, not color), and
-  one that takes over from another is there at once
-- When the reading under a still cursor changes (text found, T), the arms glide to their new
+- When the small marks came first and the whole mask after (Vision was late), a rectangle already
+  there keeps its place and its fade (they are kept by place, not color), and one that takes over
+  from another is there at once
+- When the reading under a still cursor changes (the mask arrived, T), the arms glide to their new
   edges like an arrow-key skip (`rereadAtCursor`)
 
 ### Selection Snap (SelectionOverlay)
@@ -1055,7 +1091,7 @@ Measure's `handleExit()` first cancels its search for text, which can still be r
   Updates…), Launch at Login, Show Hint Bar, auto-update toggle, footer (copyright, View on GitHub)
 - Measure: header, Keyboard Shortcut row (recorder, footer on toggle-off / cross-switch), Measurements
   (Count 1px Borders switch, with a short explanation of what on or off does; Lines Pass Through Text
-  switch → `passesThroughText`, whose explanation also follows the switch and names the T key; the footer
+  switch → `passesThroughText`, for text and icons alike, whose explanation also follows the switch and names the T key; the footer
   says the green tick `CrosshairView` draws marks an edge whose border was counted, with "green" in that color)
 - Alignment: header, Keyboard Shortcut row (same), Guides (Remember Color and Direction →
   `remembersGuideStyle`)
@@ -1540,20 +1576,55 @@ Bugs encountered and fixed — avoid re-introducing these:
   preparation aside, a first request in a process takes about 0.15 s longer than later ones, and
   Vision lets go of what it loaded after half a minute.
 
-- **Dropping a text box because the box next to it failed**: a box's surroundings are judged where
-  no other box lies. In one pass, a box whose surroundings were all under another box was dropped
-  along with that box when it failed (a box over the whole capture emptied the list). What isn't on
-  one color goes first; only then, what kept text surrounds (`ColorMap.setText`).
+- **Judging text by the box Vision draws around it**: the first version passed a box of text if
+  the ring of pixels just around it was one color. Vision draws its boxes a few pixels loose or
+  tight, differently for each line: the ring ran through the icon beside a label, the end of a
+  pill, a descender. On twelve real pages that dropped 82 of 870 runs of text, three times what
+  Vision missed, and five of ten folder names in one list, all styled alike. Icons passed only
+  where a box happened to take one in. The box only says where to look; which pixels are ink is
+  read from the capture (`Ink`), and the same reading finds the icons.
 
-- **Keeping the fade's rectangles by color**: more text found nearby moves an area's color by a
-  level (its surroundings are judged where no other text is), and a rectangle looked up by place
-  and color was then made again, at full strength at once, while its neighbors were still fading
-  in. They are kept by place (`TextArea.place`).
+- **Smooth areas joined at one level**: a wide-gamut display's capture puts 4 to 11% of neighboring
+  pixels 2 levels apart in what an AppKit view draws. Joined at 1 the ground broke into specks,
+  and the specks strung letters together into marks too wide to be letters ("ges" of "Save
+  changes" stayed in the way). Areas join at 2 levels.
+
+- **Counting the ink's fringe as its ground**: joined at 2 levels, the faint end of a letter's
+  anti-aliasing belongs to the ground's area, and a line of text on white read as sitting on 4
+  levels of gray: no one color, so every letter got a rectangle of its own. The pixel next to ink
+  is left out when a rectangle's ground is judged (`Ink.ground(of:in:)`).
+
+- **Taking one area all around for one ground**: a gradient that fades into its page is one area
+  with the page. A speck of anti-aliasing on its hard edge then has that one area on both sides,
+  at two colors, and was passed as a mark: the line ran on through the edge. A mark has to stand
+  out by more than its ground varies around it.
+
+- **Telling a plain shape by its largest area**: a small circle's anti-aliased rim is a fifth of
+  its pixels, so "one area holds 90% of it" took an 8-point dot for an icon. A plain shape is
+  told by its inside, two pixels in: one color, and nothing else in the mark but that color's
+  blend into the ground (`Ink.isPlainBox`).
+
+- **Text requests while Vision's models are prepared**: a `RecognizeTextRequest` made during the
+  minute and a half the system takes doesn't return, can't be cancelled, and holds a thread of
+  the pool Swift's tasks and GCD's global queues share. Each Measure session made four a screen.
+  As many as the Mac has cores stall everything in the app that runs on that pool (16 on a
+  12-core Mac: a half-second timer fired after 15 s), the next session's capture included: two or
+  three sessions in the first minute after an install. Only the warm-up's one request is ever
+  made before the models are back (`TextFinder.Warm`), and `Ink` is read on a queue of its own.
+
+- **A steep gradient as the test of "no one ground"**: a web view dithers its gradients, which
+  joins rows 2 or 3 levels apart into one area after all: text on it passed in the web capture
+  and stayed in the others. The marks scene uses stripes.
+
+- **Keeping the fade's rectangles by color**: a second mask can move a rectangle's color by a
+  level (more ink known around it), and a rectangle looked up by place and color was then made
+  again, at full strength at once, while its neighbors were still fading in. They are kept by
+  place (`TextArea.place`).
 
 - **A text mask coarser than the pixels**: a mask of one byte per 4 × 4 pixels would put the far
-  side of some text up to 3 pixels past where its surroundings were checked: on a tight badge that
-  is past the badge's own edge, and the line would run on. One bit a pixel costs a megabyte a
-  screen and makes the first pixel past any text one that was checked.
+  side of some text up to 3 pixels past its ink: on a tight badge that is past the badge's own
+  edge, and the line would run on. One bit a pixel costs a megabyte a screen and makes the first
+  pixel past any ink a pixel of its ground.
 
 - **Measuring `run()` or the overlay from a new binary without thinking of its first run**: the
   first session of a process takes 100 to 190 ms in `run()` (30 to 50 after), and see the model
@@ -1591,22 +1662,28 @@ Bugs encountered and fixed — avoid re-introducing these:
   between two such cards reads card to card; a drag around one reads what a hover inside reads
 - [ ] Dragging around a shadowed card or a window snaps to it, not to its shadow
 - [ ] Hover selection shows pointing hand, click removes
-- [ ] Text fades to half strength a moment after the overlay opens, in light and dark pages alike,
-  with no box or halo around it; text on a photo or a gradient stays as it is
-- [ ] With the cursor in a button's padding, on its label, or beside a paragraph, W × H is the
-  button's or the card's: the lines run through the text, with no end mark on it
+- [ ] Text and icons fade to half strength a moment after the overlay opens, all at once, in light
+  and dark pages alike, with no box or halo around them; text on a photo stays as it is
+- [ ] Every row of a list fades alike: no name or icon left at full strength among others like it
+  (a file list with folder icons, a sidebar, a toolbar, tight badges)
+- [ ] A plain color swatch or a status dot doesn't fade and stops a line; hovering inside a swatch
+  reads the swatch. A checkbox fades, ticked or not
+- [ ] With the cursor in a button's padding, on its label or its icon, or beside a paragraph,
+  W × H is the button's or the card's: the lines run through text and icons, with no end mark on them
 - [ ] Opening Measure with text in the way: the crosshair comes in on the box behind the text, and
   Barrel's ends land on its end marks
-- [ ] T brings the text back to full strength and lines stop at it; an arrow press then skips a
-  whole label or paragraph; T again fades it and passes through. Holding T does nothing more.
+- [ ] T brings text and icons back to full strength and lines stop at them; an arrow press then
+  skips a whole label or line; T again fades them and passes through. Holding T does nothing more.
   T works by letter on AZERTY/QWERTZ
 - [ ] Dragging around a paragraph snaps to the paragraph, with text passing or counting
 - [ ] In the zoom lens text shows at full strength
 - [ ] Lines Pass Through Text off in Settings: a session opens with text at full strength and
   stopping lines; T still switches it, and the next session starts off again
 - [ ] On a second screen the text fades too, and T switches both screens
-- [ ] First launch after an install or a macOS update: the app works at once; text starts
-  passing within a minute and a half (the models being prepared), in an open session too
+- [ ] First launch after an install or a macOS update: the app works at once, small text and
+  icons pass from the first session, and opening Measure many times in the first minute never
+  hangs; large letters start passing within a minute and a half (the models being prepared), in an
+  open session too
 - [ ] Count 1px Borders on: a bordered box reads its outer size whatever the number (101 wide reads
   101), green ticks at both ends, square and rounded corners alike; a gap between two bordered
   boxes reads the gap, no ticks; a divider (a header's bottom line, a sidebar's edge, a table's

@@ -59,11 +59,18 @@ struct Label {
     var size: CGFloat
     var bold: Bool
     var color: RGB
+    /// How far the box a text finder gives reaches past the text's line box: 2 points at each
+    /// end by default. Vision draws its boxes a few points loose or tight, into whatever is next
+    /// to the text.
+    var spare: Spare
+
+    typealias Spare = (left: CGFloat, top: CGFloat, right: CGFloat, bottom: CGFloat)
 
     static let lineHeight: CGFloat = 20
 
-    init(_ text: String, _ x: CGFloat, _ y: CGFloat, _ color: RGB, size: CGFloat = 14, bold: Bool = false) {
-        (self.text, self.x, self.y, self.color, self.size, self.bold) = (text, x, y, color, size, bold)
+    init(_ text: String, _ x: CGFloat, _ y: CGFloat, _ color: RGB, size: CGFloat = 14, bold: Bool = false,
+         spare: Spare = (2, 0, 2, 0)) {
+        (self.text, self.x, self.y, self.color, self.size, self.bold, self.spare) = (text, x, y, color, size, bold, spare)
     }
 
     private var font: CTFont { CTFontCreateWithName((bold ? "Helvetica-Bold" : "Helvetica") as CFString, size, nil) }
@@ -74,10 +81,13 @@ struct Label {
     }
 
     /// Where the text is, as a text finder would give it: its line box, with 2 points to spare at
-    /// each end (a web view sets the same line a point wider or narrower than Core Text).
+    /// each end (a web view sets the same line a point wider or narrower than Core Text), or
+    /// whatever `spare` says. Letters taller than the line box get a box as tall as they are.
     var rect: CGRect {
-        let width = CTLineGetTypographicBounds(line, nil, nil, nil)
-        return CGRect(x: x - 2, y: y, width: CGFloat(width).rounded(.up) + 4, height: Self.lineHeight)
+        let width = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)).rounded(.up)
+        let tall = max(Self.lineHeight, (size * 1.2).rounded(.up))
+        let top = y - (tall - Self.lineHeight) / 2
+        return CGRect(x: x - spare.left, y: top - spare.top, width: width + spare.left + spare.right, height: tall + spare.top + spare.bottom)
     }
 
     /// Draw into a context whose user space has a top-left origin. The baseline sits where CSS
@@ -131,7 +141,8 @@ struct Probe {
     /// holds. Where text counts the line stops at a letter instead, short of `expect`.
     var textAcross = false
     var textDown = false
-    /// That text sits on a gradient, where lines stop at it whether text counts or not.
+    /// That text sits on no one ground (stripes, a photo), where lines stop at it whether text
+    /// counts or not.
     var textStays = false
 
     func needing(_ needs: Needs) -> Probe {
@@ -179,6 +190,7 @@ struct Scene {
     var size: CGSize
     var background: [Box]       // page areas, drawn first
     var boxes: [Box]
+    var marks: [Box] = []       // icons put together from small boxes, drawn over the boxes: ink, like the text
     var labels: [Label] = []    // text, drawn over the boxes
     var probes: [Probe]
     var drags: [Drag] = []
@@ -190,7 +202,7 @@ struct Scene {
     /// of a point in the context's base space, which is what shadow offsets and blurs are given in:
     /// the pixel scale for a bitmap, 1 for a view.
     func draw(in ctx: CGContext, baseScale: CGFloat) {
-        for box in background + boxes {
+        for box in background + boxes + marks {
             let path = CGPath(roundedRect: box.rect, cornerWidth: box.radius, cornerHeight: box.radius, transform: nil)
             if let shadow = box.shadow {
                 ctx.saveGState()
@@ -297,7 +309,7 @@ struct Scene {
         }
         func n(_ v: CGFloat) -> String { v == v.rounded() ? "\(Int(v))" : "\(v)" }
         var body = ""
-        for box in background + boxes {
+        for box in background + boxes + marks {
             var style = "left:\(n(box.rect.minX))px;top:\(n(box.rect.minY))px;width:\(n(box.rect.width))px;height:\(n(box.rect.height))px;background:\(css(box.fill));"
             if let border = box.border { style += "border:\(n(border.width))px solid \(border.color.css);" }
             if box.radius > 0 { style += "border-radius:\(n(box.radius))px;" }

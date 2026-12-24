@@ -14,8 +14,8 @@ package final class MeasureWindow: OverlayWindow {
     private var shownEdges: DirectionalEdges?
     /// The cursor is on this screen: the crosshair is this window's to draw.
     private var isActive = false
-    /// Over the screenshot, under the crosshair: a rectangle on each piece of text that lines pass
-    /// through, in the color the text sits on and half transparent. The text looks faded, and no
+    /// Over the screenshot, under the crosshair: a rectangle on each piece of text and each icon
+    /// that lines pass through, in the color it sits on and half transparent. It looks faded, and no
     /// pixel of the screenshot is touched (the zoom lens shows it as it is).
     private let textFade = CALayer()
     /// Each area's rectangle, by where the area is (`ColorMap.TextArea.place`).
@@ -119,10 +119,10 @@ package final class MeasureWindow: OverlayWindow {
 
     // MARK: - Text
 
-    /// Text found in this screen's capture, as boxes in its pixels. Lines pass through it from
-    /// here on (where it sits on one color), it fades, and the reading under the cursor is taken again.
-    package func addText(_ boxes: [CGRect]) {
-        edgeDetector.addText(boxes)
+    /// What lines pass through on this screen's capture: its text and icons. Lines pass through
+    /// them from here on, they fade, and the reading under the cursor is taken again.
+    package func setText(_ mask: TextMask) {
+        edgeDetector.setText(mask)
         showTextAreas()
         rereadAtCursor()
     }

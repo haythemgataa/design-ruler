@@ -21,11 +21,11 @@ private let inkLight = RGB(229, 231, 235)
 // - A drag around a box reads what hovering inside it reads.
 // Off, no border counts.
 //
-// Lines pass through text: a reading is what it would be with the text gone, unless text counts
-// (the T key), or the text sits on a gradient.
+// Lines pass through text and icons: a reading is what it would be with them gone, unless text
+// counts (the T key), or they sit on something that isn't one ground (stripes, a photo).
 
 extension Scene {
-    static let all: [Scene] = [cards, borders, contrast, gradients, shadows, raised, text]
+    static let all: [Scene] = [cards, borders, contrast, gradients, shadows, raised, text, marks]
 
     /// Flat colors only: cards and solid buttons on a light and a dark page.
     static let cards = Scene(
@@ -301,8 +301,8 @@ extension Scene {
                   off: Reading(326, 51), on: Reading(328, 52)).throughText(across: true),
             Probe("second table row, down through a cell", .text, at: 533, 148,
                   off: Reading(326, 51), on: Reading(328, 52)).throughText(down: true),
-            // The label's background isn't one color, so the line stops at it
-            Probe("gradient banner, across its label", .text, at: 33, 256, 320, 80).throughText(across: true, stays: true),
+            // A gentle gradient is one ground: the line passes
+            Probe("gradient banner, across its label", .text, at: 33, 256, 320, 80).throughText(across: true),
             Probe("dark card, across its label", .text, at: 375, 256,
                   off: Reading(326, 78), on: Reading(328, 80)).throughText(across: true),
         ],
@@ -310,6 +310,91 @@ extension Scene {
             Drag("around the solid button with its label", .text, around: CGRect(x: 368, y: 24, width: 136, height: 40), margin: 8, 136, 40),
             Drag("around the bordered button with its label", .text, around: CGRect(x: 528, y: 24, width: 120, height: 40), margin: 8,
                  off: Reading(118, 38), on: Reading(120, 40)),
+        ]
+    )
+
+    /// Icons, and what looks like them. A small mark on one ground is ink like a letter, whatever
+    /// it is: a folder, a plus, a checkbox. A plain filled square or circle is a box. So is a
+    /// badge around a label, and a cell of a grid. The text finder's boxes here are as Vision
+    /// draws them: into the icon beside a label, out of the badge around one.
+    static let marks = Scene(
+        name: "marks",
+        size: CGSize(width: 720, height: 280),
+        background: [Box(0, 0, 720, 280, .solid(pageLight))],
+        boxes: [
+            Box(24, 24, 320, 120, .solid(.white), border: (1, edgeLight)),             // list, inside: 318 × 118
+            Box(368, 24, 328, 44, .solid(.white), border: (1, edgeLight)),             // toolbar, inside: 326 × 42
+            Box(512, 38, 16, 16, .solid(blue), radius: 3),                             // a swatch: a box
+            Box(544, 42, 8, 8, .solid(RGB(34, 160, 90)), radius: 4),                   // a dot: a box
+            Box(368, 92, 328, 76, .solid(.white), border: (1, edgeLight)),             // headline card, inside: 326 × 74
+            Box(24, 168, 81, 41, .solid(.white), border: (1, edgeLight)),              // grid: 4 × 2 cells of 19 × 19
+            Box(44, 169, 1, 39, .solid(edgeLight)), Box(64, 169, 1, 39, .solid(edgeLight)), Box(84, 169, 1, 39, .solid(edgeLight)),
+            Box(25, 188, 79, 1, .solid(edgeLight)),
+            Box(128, 168, 216, 41, .solid(.white), border: (1, edgeLight)),            // badge card, inside: 214 × 39
+            Box(144, 178, 52, 20, .solid(RGB(220, 245, 228)), radius: 3),              // the badge
+            // A striped banner, 2-point stripes: nothing on it sits on one ground
+            Box(128, 232, 216, 24, .solid(.gray(245))),
+            Box(128, 234, 216, 2, .solid(.gray(225))), Box(128, 238, 216, 2, .solid(.gray(225))), Box(128, 242, 216, 2, .solid(.gray(225))),
+            Box(128, 246, 216, 2, .solid(.gray(225))), Box(128, 250, 216, 2, .solid(.gray(225))), Box(128, 254, 216, 2, .solid(.gray(225))),
+        ],
+        marks: [
+            // List: a folder (a tab on a body), a sheet (an outline), a ticked box
+            Box(40, 41, 7, 3, .solid(RGB(84, 174, 255))), Box(40, 43, 16, 11, .solid(RGB(84, 174, 255))),
+            Box(41, 68, 13, 16, .solid(.white), border: (1, .gray(90)), radius: 2),
+            Box(40, 96, 16, 16, .solid(blue), radius: 3), Box(44, 102, 8, 4, .solid(.white)),
+            // Toolbar: a plus, a menu, an empty checkbox, three dots
+            Box(384, 45, 16, 2, .solid(ink)), Box(391, 38, 2, 16, .solid(ink)),
+            Box(416, 40, 16, 2, .solid(ink)), Box(416, 45, 16, 2, .solid(ink)), Box(416, 50, 16, 2, .solid(ink)),
+            Box(448, 38, 16, 16, .solid(.white), border: (1, .gray(110)), radius: 3),
+            Box(482, 39, 3, 3, .solid(ink)), Box(482, 45, 3, 3, .solid(ink)), Box(482, 51, 3, 3, .solid(ink)),
+        ],
+        labels: [
+            // Its box starts in the middle of the folder
+            Label("Documents", 64, 38, ink, spare: (14, 1, 2, 1)),
+            Label("Notes.txt", 64, 66, ink),
+            Label("Remember me", 64, 94, ink),
+            // Letters too large to be taken for icons: the finder's box says they are text
+            Label("Save", 392, 116, ink, size: 48, bold: true),
+            // Its box is taller than the badge it sits in
+            Label("Paid", 154, 178, RGB(22, 101, 52), size: 13, spare: (2, 3, 2, 3)),
+            Label("Stays", 150, 234, blue, bold: true),
+        ],
+        probes: [
+            Probe("list, across a folder and its label", .text, at: 31, 48,
+                  off: Reading(318, 118), on: Reading(320, 120)).throughText(across: true),
+            Probe("list, down through its three icons", .text, at: 48, 30,
+                  off: Reading(318, 118), on: Reading(320, 120)).throughText(down: true),
+            Probe("cursor on the folder", .text, at: 48, 49,
+                  off: Reading(318, 118), on: Reading(320, 120)).throughText(across: true, down: true),
+            Probe("cursor in the ticked box", .text, at: 42, 99,
+                  off: Reading(318, 118), on: Reading(320, 120)).throughText(across: true, down: true),
+            // left: the toolbar's inside edge at 369. right: through four icons to the swatch at 512
+            Probe("toolbar, across its icons to the swatch", .text, at: 376, 46,
+                  off: Reading(143, 42), on: Reading(144, 44)).throughText(across: true),
+            Probe("cursor in the empty checkbox", .text, at: 456, 46,
+                  off: Reading(143, 42), on: Reading(144, 44)).throughText(across: true, down: true),
+            Probe("inside the swatch", .flat, at: 520, 46, 16, 16),
+            // The swatch ends at 528, the dot starts at 544
+            Probe("between the swatch and the dot", .flat, at: 536, 46,
+                  off: Reading(16, 42), on: Reading(16, 44)),
+            // left: the dot ends at 552. right: the toolbar's inside edge at 695
+            Probe("toolbar, right of the dot", .flat, at: 600, 46,
+                  off: Reading(143, 42), on: Reading(144, 44)),
+            Probe("headline card, across its headline", .text, at: 378, 130,
+                  off: Reading(326, 74), on: Reading(328, 76)).throughText(across: true),
+            Probe("a cell of the grid", .border, at: 54, 178,
+                  off: Reading(19, 19), on: Reading(19, 20)),
+            // left: the card's inside edge at 129. right: the badge at 144
+            Probe("badge card, left of the badge", .flat, at: 136, 188,
+                  off: Reading(15, 39), on: Reading(16, 41)),
+            Probe("badge, across its label", .text, at: 150, 188, 52, 20).throughText(across: true),
+            // Along one stripe: the line stops at the label, as it would with text counting
+            Probe("striped banner, across its label", .text, at: 136, 245, 216, 2).throughText(across: true, stays: true),
+        ],
+        drags: [
+            Drag("around the folder", .text, around: CGRect(x: 40, y: 41, width: 16, height: 13), margin: 5, 16, 13),
+            Drag("around the swatch", .flat, around: CGRect(x: 512, y: 38, width: 16, height: 16), margin: 6, 16, 16),
+            Drag("around the badge", .text, around: CGRect(x: 144, y: 178, width: 52, height: 20), margin: 6, 52, 20),
         ]
     )
 }

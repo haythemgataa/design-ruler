@@ -6,8 +6,8 @@ package final class EdgeDetector {
     private var lastCursorPosition: CGPoint?
     /// Count 1px Borders: a box measures with its own border. Off, no border counts.
     package var countsBorders = true
-    /// Lines Pass Through Text: a line runs through text to the edge of what the text sits in.
-    /// Off, text stops it like anything else. A drag snaps to text either way. Changing it
+    /// Lines Pass Through Text: a line runs through text and icons to the edge of what they sit
+    /// in. Off, they stop it like anything else. A drag snaps to them either way. Changing it
     /// starts the arrow presses over: they counted edges of the other kind.
     package var passesThroughText = true {
         didSet { if passesThroughText != oldValue { skipCounts = (0, 0, 0, 0) } }
@@ -26,14 +26,22 @@ package final class EdgeDetector {
     // MARK: - Text
 
     /// Hand over text found in the capture: boxes in its pixels, top-left origin. It adds to
-    /// what was handed over before, since a screen is read a tile at a time.
+    /// what was handed over before, since a screen is read a tile at a time. Reads the capture's
+    /// ink on this thread if nobody has (`ColorMap.setText`): for tests, not for a whole screen.
     package func addText(_ boxes: [CGRect]) {
-        guard !boxes.isEmpty else { return }
         text += boxes
         colorMap?.setText(text)
     }
 
-    /// The text that lines pass through (not all that was handed over: `ColorMap.setText`).
+    /// Take what lines pass through, worked out off the main thread from `pixels`.
+    package func setText(_ mask: TextMask) {
+        colorMap?.setText(mask)
+    }
+
+    /// The capture's bytes, for `Ink` to read off the main thread.
+    package var pixels: Pixels? { colorMap?.pixels }
+
+    /// The rectangles of ink to fade (`TextMask.areas`).
     package var textAreas: [ColorMap.TextArea] { colorMap?.textAreas ?? [] }
 
     /// The color an area's text sits on, in the capture's own color space.
