@@ -62,6 +62,19 @@ jobs:
           echo "DMG_NAME=$DMG_NAME" >> $GITHUB_ENV
           echo "DOWNLOAD_URL=https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$DMG_NAME" >> $GITHUB_ENV
 
+      - name: Read the minimum macOS version from the app
+        if: env.SKIP != 'true'
+        run: |
+          # The appcast repeats what the app in the DMG says it needs (LSMinimumSystemVersion, from
+          # the deployment target in project.yml), so Sparkle never offers it to an older Mac
+          MNT=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$MNT" "$RUNNER_TEMP/$DMG_NAME" >/dev/null
+          MINIMUM_SYSTEM_VERSION=$(/usr/libexec/PlistBuddy -c "Print LSMinimumSystemVersion" "$MNT/Graticule.app/Contents/Info.plist" || true)
+          hdiutil detach -quiet "$MNT"
+          # Checked before it goes into $GITHUB_ENV, like the signature below
+          [[ "$MINIMUM_SYSTEM_VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || { echo "::error::The app in $DMG_NAME has no LSMinimumSystemVersion"; exit 1; }
+          echo "MINIMUM_SYSTEM_VERSION=$MINIMUM_SYSTEM_VERSION" >> $GITHUB_ENV
+
       - name: Download Sparkle tools
         if: env.SKIP != 'true'
         run: |
@@ -89,7 +102,7 @@ jobs:
       - name: Generate appcast.xml
         if: env.SKIP != 'true'
         run: |
-          export VERSION BUILD_NUMBER ED_SIGNATURE FILE_LENGTH DOWNLOAD_URL
+          export VERSION BUILD_NUMBER MINIMUM_SYSTEM_VERSION ED_SIGNATURE FILE_LENGTH DOWNLOAD_URL
           export REPO_URL="https://github.com/$GITHUB_REPOSITORY"
           chmod +x scripts/generate-appcast.sh
           scripts/generate-appcast.sh "$RUNNER_TEMP/appcast.xml"

@@ -128,7 +128,7 @@ final class OnboardingWindowController: NSObject, NSWindowDelegate {
         window.delegate = self
         window.setContentSize(NSSize(width: OnboardingLayout.width, height: OnboardingLayout.height))
 
-        // macOS Sequoia fix: resolve constraints before centering
+        // Resolve constraints before centering, so the window is centered at its final size
         window.updateConstraintsIfNeeded()
         window.center()
 

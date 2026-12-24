@@ -143,7 +143,9 @@ jobs:
           PLIST="$APP_PATH/Contents/Info.plist"
           SHORT=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$PLIST")
           BUILD=$(/usr/libexec/PlistBuddy -c "Print CFBundleVersion" "$PLIST")
-          echo "Built version $SHORT ($BUILD)"
+          # Xcode writes it from the deployment target; the appcast repeats it (update-appcast.yml)
+          MIN_OS=$(/usr/libexec/PlistBuddy -c "Print LSMinimumSystemVersion" "$PLIST")
+          echo "Built version $SHORT ($BUILD), for macOS $MIN_OS and later"
           test "$SHORT" = "$VERSION" || { echo "CFBundleShortVersionString $SHORT does not match the tag"; exit 1; }
           test "$BUILD" = "$BUILD_NUMBER" || { echo "CFBundleVersion not stamped from build settings"; exit 1; }
           codesign --verify --deep --strict --verbose=2 "$APP_PATH"

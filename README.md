@@ -11,14 +11,14 @@
   Graticule gives you two fullscreen overlay tools for inspecting UI: one for measuring pixel distances with automatic edge detection, and one for placing alignment guides anywhere on screen. Zoom to 4x to work pixel by pixel. Works across all monitors.
 
   <a href="https://github.com/haythemgataa/graticule/releases"><img src="https://img.shields.io/github/v/release/haythemgataa/graticule?include_prereleases&label=download" alt="Download"></a>
-  <img src="https://img.shields.io/badge/macOS-14%2B-lightgrey" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/macOS-26%2B-lightgrey" alt="macOS 26+">
 </div>
 
 ---
 
 ## Download & Install
 
-**[Download the latest DMG](https://github.com/haythemgataa/graticule/releases)** from GitHub Releases. Requires macOS 14 Sonoma or later.
+**[Download the latest DMG](https://github.com/haythemgataa/graticule/releases)** from GitHub Releases. Requires macOS 26 Tahoe or later.
 
 1. Open the DMG and drag **Graticule** to Applications.
 2. Open it. The beta isn't signed with a Developer ID yet, so macOS blocks it the first time: go to **System Settings → Privacy & Security** and click **Open Anyway**, or run:
@@ -158,7 +158,7 @@ Signed releases update themselves with [Sparkle](https://sparkle-project.org), a
 
 ## Building from Source
 
-**Requirements:** macOS 14+ to run; Xcode 26+ (macOS 26 SDK) to build
+**Requirements:** macOS 26 or later, and Xcode 26 or later to build
 
 ```bash
 xcodebuild -project Graticule.xcodeproj -scheme Graticule -configuration Debug \

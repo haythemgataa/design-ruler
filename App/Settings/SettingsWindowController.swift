@@ -37,7 +37,7 @@ final class SettingsWindowController {
         window.isReleasedWhenClosed = false
         tabs.fitWindowToSelectedTab(animated: false)
 
-        // macOS Sequoia fix: resolve constraints before centering
+        // Resolve constraints before centering, so the window is centered at its final size
         window.updateConstraintsIfNeeded()
         window.center()
 

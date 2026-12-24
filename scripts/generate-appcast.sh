@@ -1,7 +1,10 @@
 #!/bin/bash
 # Generate Sparkle appcast.xml
 # Usage: ./generate-appcast.sh [output-file]
-# Required env vars: VERSION, BUILD_NUMBER, ED_SIGNATURE, FILE_LENGTH, DOWNLOAD_URL, REPO_URL
+# Required env vars: VERSION, BUILD_NUMBER, MINIMUM_SYSTEM_VERSION, ED_SIGNATURE, FILE_LENGTH,
+# DOWNLOAD_URL, REPO_URL
+# MINIMUM_SYSTEM_VERSION is the app's own LSMinimumSystemVersion (update-appcast.yml reads it from
+# the app in the DMG): Sparkle doesn't offer the update to a Mac below it
 set -euo pipefail
 
 OUTPUT="${1:-appcast.xml}"
@@ -21,7 +24,7 @@ cat > "$OUTPUT" << EOF
       <pubDate>$(date -u "+%a, %d %b %Y %H:%M:%S +0000")</pubDate>
       <sparkle:version>${BUILD_NUMBER}</sparkle:version>
       <sparkle:shortVersionString>${VERSION}</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:minimumSystemVersion>${MINIMUM_SYSTEM_VERSION}</sparkle:minimumSystemVersion>
       <enclosure
         url="${DOWNLOAD_URL}"
         sparkle:edSignature="${ED_SIGNATURE}"
