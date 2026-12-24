@@ -10,14 +10,17 @@ private let blue = RGB(64, 122, 237)
 private let edgeLight = RGB.gray(204)
 private let edgeDark = RGB.gray(61)
 private let edgeControl = RGB.gray(180)
+private let pageGray = RGB(243, 244, 246)
+private let edgeGray = RGB(229, 231, 235)
 
-// Two rules the expected readings follow:
-// - Always counts every 1px border a line reaches, a neighbor's too: from outside a bordered box the
-//   reading is 1 more per border. Smart counts one only where that lands the size on the 4pt grid.
-// - A drag around a box reads what hovering inside it reads, in every mode.
+// What the expected readings follow, with Count 1px Borders on:
+// - A box measures with its own border: from inside, the border around it counts.
+// - A neighbor's border doesn't: from outside a bordered box the reading stops at the box.
+// - A drag around a box reads what hovering inside it reads.
+// Off, no border counts.
 
 extension Scene {
-    static let all: [Scene] = [cards, borders, gradients, shadows]
+    static let all: [Scene] = [cards, borders, gradients, shadows, raised]
 
     /// Flat colors only: cards and solid buttons on a light and a dark page.
     static let cards = Scene(
@@ -35,22 +38,22 @@ extension Scene {
         probes: [
             Probe("solid button on a white card", .flat, at: 84, 168, 80, 32),
             Probe("white card with a 1px border", .border, at: 128, 80,
-                  never: Reading(206, 178), always: Reading(208, 180), smart: Reading(208, 180)),
+                  off: Reading(206, 178), on: Reading(208, 180)),
             Probe("gap between two bordered cards", .border, at: 252, 100,
-                  never: Reading(40, 300), always: Reading(42, 300), smart: Reading(40, 300)),
+                  off: Reading(40, 300), on: Reading(40, 300)),
             // left: the screen edge, 128. right: the dark page at 360. up: the card's bottom at 204
             Probe("page below a bordered card", .border, at: 128, 250,
-                  never: Reading(360, 96), always: Reading(360, 97), smart: Reading(360, 96)),
+                  off: Reading(360, 96), on: Reading(360, 96)),
             Probe("solid button on a dark card", .flat, at: 444, 168, 80, 32),
             Probe("dark card with a 1px border", .border, at: 488, 80,
-                  never: Reading(206, 178), always: Reading(208, 180), smart: Reading(208, 180)),
+                  off: Reading(206, 178), on: Reading(208, 180)),
             Probe("gap between two dark cards", .border, at: 612, 100,
-                  never: Reading(40, 300), always: Reading(42, 300), smart: Reading(40, 300)),
+                  off: Reading(40, 300), on: Reading(40, 300)),
         ],
         drags: [
             Drag("around the solid button", .flat, around: CGRect(x: 44, y: 152, width: 80, height: 32), margin: 8, 80, 32),
             Drag("around the bordered white card", .border, around: CGRect(x: 24, y: 24, width: 208, height: 180),
-                 never: Reading(206, 178), always: Reading(208, 180), smart: Reading(208, 180)),
+                 off: Reading(206, 178), on: Reading(208, 180)),
             Drag("around the solid button on dark", .flat, around: CGRect(x: 404, y: 152, width: 80, height: 32), margin: 8, 80, 32),
         ]
     )
@@ -75,28 +78,29 @@ extension Scene {
         ],
         probes: [
             Probe("button, 80 × 32 with its 1px border", .border, at: 64, 40,
-                  never: Reading(78, 30), always: Reading(80, 32), smart: Reading(80, 32)),
+                  off: Reading(78, 30), on: Reading(80, 32)),
             Probe("field, 80 × 32 inside its 1px border", .border, at: 168, 40,
-                  never: Reading(80, 32), always: Reading(82, 34), smart: Reading(80, 32)),
+                  off: Reading(80, 32), on: Reading(82, 34)),
             Probe("2px border", .border, at: 272, 40, 76, 28),
             Probe("hairline border (1 device pixel)", .border, at: 376, 40,
-                  never: Reading(79, 31), always: Reading(80, 32), smart: Reading(80, 32)).needing(.retina),
+                  off: Reading(79, 31), on: Reading(80, 32)).needing(.retina),
             Probe("rounded button with a 1px border", .border, at: 480, 40,
-                  never: Reading(78, 30), always: Reading(80, 32), smart: Reading(80, 32)),
+                  off: Reading(78, 30), on: Reading(80, 32)),
             Probe("solid pill", .flat, at: 584, 40, 80, 32),
-            // across: the 8 between two bordered buttons. up and down: the toolbar's inside, 54, or 56 with its border
+            // across: the 8 between two bordered buttons, whose borders aren't the gap's. up and down:
+            // the toolbar's inside, 54, or 56 with its border, which is
             Probe("gap between two buttons in a toolbar", .border, at: 120, 124,
-                  never: Reading(8, 54), always: Reading(10, 56), smart: Reading(8, 56)),
+                  off: Reading(8, 54), on: Reading(8, 56)),
             Probe("box 3 levels off the page", .flat, at: 508, 124, 120, 56).needing(.cleanPixels),
             Probe("box 2 levels off the page", .flat, at: 644, 124, 104, 56).needing(.cleanPixels),
         ],
         drags: [
             Drag("around the button with its border", .border, around: CGRect(x: 24, y: 24, width: 80, height: 32),
-                 never: Reading(78, 30), always: Reading(80, 32), smart: Reading(80, 32)),
+                 off: Reading(78, 30), on: Reading(80, 32)),
             Drag("around the field, 80 × 32 inside its border", .border, around: CGRect(x: 127, y: 23, width: 82, height: 34),
-                 never: Reading(80, 32), always: Reading(82, 34), smart: Reading(80, 32)),
+                 off: Reading(80, 32), on: Reading(82, 34)),
             Drag("around both toolbar buttons", .border, around: CGRect(x: 36, y: 108, width: 168, height: 32), margin: 6,
-                 never: Reading(166, 30), always: Reading(168, 32), smart: Reading(168, 32)),
+                 off: Reading(166, 30), on: Reading(168, 32)),
         ]
     )
 
@@ -126,7 +130,7 @@ extension Scene {
             Probe("square with a diagonal gradient", .gradient, at: 440, 148, 80, 80),
             Probe("steep vertical gradient", .gradient, at: 524, 148, 40, 80),
             Probe("gradient button with a 1px border", .gradient, at: 632, 128,
-                  never: Reading(126, 38), always: Reading(128, 40), smart: Reading(128, 40)),
+                  off: Reading(126, 38), on: Reading(128, 40)),
             Probe("header gradient that ends in a hard edge", .gradient, at: 200, 188, 352, 40),
             Probe("white block under the header gradient", .gradient, at: 200, 222, 352, 28),
             // up: its top at 168. down: no edge where it fades out, so on to the screen edge at 260
@@ -163,5 +167,45 @@ extension Scene {
             Drag("around a shadowed card", .shadow, around: CGRect(x: 40, y: 40, width: 200, height: 120), margin: 30, 200, 120),
             Drag("around the white card on white", .shadow, around: CGRect(x: 552, y: 80, width: 112, height: 80), margin: 16, 112, 80),
         ]
+    )
+
+    /// A 1px border and a shadow on the same card: the web's usual card. The shadow starts at about
+    /// the border's own color, so the border has to be told from the shadow's first pixels.
+    static let raised = Scene(
+        name: "raised",
+        size: CGSize(width: 720, height: 300),
+        background: [Box(0, 0, 720, 300, .solid(pageGray))],
+        boxes: [
+            Box(40, 40, 200, 100, .solid(.white), border: (1, edgeGray), shadow: Shadow(dy: 1, blur: 3, color: RGB(0, 0, 0, 0.1))),
+            Box(264, 40, 200, 100, .solid(.white), border: (1, edgeGray), shadow: Shadow(dy: 1, blur: 3, color: RGB(0, 0, 0, 0.1))),     // 24 right of the first
+            Box(40, 164, 200, 100, .solid(.white), border: (1, edgeGray), shadow: Shadow(dy: 1, blur: 3, color: RGB(0, 0, 0, 0.1))),     // 24 under the first
+            Box(264, 164, 200, 100, .solid(.white), border: (1, edgeGray), radius: 8, shadow: Shadow(dy: 2, blur: 4, color: RGB(0, 0, 0, 0.2))),
+            Box(504, 40, 176, 100, .solid(.white), border: (1, edgeGray), shadow: Shadow(dy: 0, blur: 12, color: RGB(0, 0, 0, 0.12))),
+            Box(504, 164, 176, 100, .solid(.white), border: (1, edgeGray), shadow: Shadow(dy: 8, blur: 16, color: RGB(0, 0, 0, 0.15))),
+        ],
+        probes: [
+            Probe("bordered card with a tight shadow", .shadow, at: 140, 90,
+                  off: Reading(198, 98), on: Reading(200, 100)),
+            Probe("gap between two bordered cards with shadows", .shadow, at: 252, 90,
+                  off: Reading(24, 300), on: Reading(24, 300)),
+            // across: nothing but the page and the ends of shadows, screen edge to screen edge
+            Probe("page between two stacked bordered cards with shadows", .shadow, at: 140, 152,
+                  off: Reading(720, 24), on: Reading(720, 24)),
+            Probe("rounded bordered card with a strong shadow", .shadow, at: 364, 214,
+                  off: Reading(198, 98), on: Reading(200, 100)),
+            Probe("bordered card with an even shadow", .shadow, at: 592, 90,
+                  off: Reading(174, 98), on: Reading(176, 100)),
+            Probe("bordered card with a large shadow", .shadow, at: 592, 214,
+                  off: Reading(174, 98), on: Reading(176, 100)),
+        ],
+        drags: [
+            Drag("around a bordered card with a tight shadow", .shadow, around: CGRect(x: 40, y: 40, width: 200, height: 100),
+                 off: Reading(198, 98), on: Reading(200, 100)),
+            Drag("around a bordered card with an even shadow", .shadow, around: CGRect(x: 504, y: 40, width: 176, height: 100), margin: 16,
+                 off: Reading(174, 98), on: Reading(176, 100)),
+        ],
+        // A border is told from the shadow behind it by being exactly one color for a point: that
+        // takes two pixels a point, and pixels the capture hasn't dithered
+        needs: [.retina, .cleanPixels]
     )
 }

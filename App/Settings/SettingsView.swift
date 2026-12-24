@@ -102,15 +102,7 @@ struct GeneralSettingsView: View {
 }
 
 struct MeasureSettingsView: View {
-    @State private var corrections = AppPreferences.shared.corrections
-
-    private var correctionsDescription: String {
-        switch corrections {
-        case "include": return "Counts them in every measurement."
-        case "none": return "Leaves them out of every measurement."
-        default: return "Counts them or not, whichever fits the 4px grid."
-        }
-    }
+    @State private var countsBorders = AppPreferences.shared.countsBorders
 
     /// The green matches the crosshair's tick for an edge whose border was counted (CrosshairView).
     private static let bordersNote: AttributedString = {
@@ -140,16 +132,13 @@ struct MeasureSettingsView: View {
             }
 
             Section {
-                Picker(selection: $corrections) {
-                    Text("Smart").tag("smart")
-                    Text("Always").tag("include")
-                    Text("Never").tag("none")
-                } label: {
-                    SettingLabel("Count 1px Borders", detail: correctionsDescription)
+                Toggle(isOn: $countsBorders) {
+                    SettingLabel("Count 1px Borders",
+                                 detail: countsBorders ? "Counts a box's own border, not its neighbors'."
+                                                       : "Leaves them out of every measurement.")
                 }
-                .pickerStyle(.menu)
-                .onChange(of: corrections) { _, newValue in
-                    AppPreferences.shared.corrections = newValue
+                .onChange(of: countsBorders) { _, newValue in
+                    AppPreferences.shared.countsBorders = newValue
                 }
             } header: {
                 Text("Measurements")

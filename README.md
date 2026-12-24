@@ -49,7 +49,7 @@ Freeze your screen and measure pixel distances between any two edges — instant
 - **Arrow keys** skip to the next detected edge; **Shift + Arrow** brings it back
 - **Drag to select a region** — snaps to detected edges, shakes if too small
 - **Hover a selection** and click to remove it
-- **Count 1px borders** — Smart (default) counts them or not, whichever fits the 4px grid; or Always / Never. A green tick marks an edge where a border was counted
+- **Count 1px borders** — a box measures with its own 1px border; its neighbors' borders and dividers stay out, so a gap reads the gap. A green tick marks an edge where a border was counted. Switch it off to measure insides
 - **Zoom-aware** — edge detection, crosshair, and selections stay accurate at 2x and 4x; arrow-key skipping peek-pans to reveal edges outside the zoomed viewport
 
 ### <img src="docs/icons/alignment-guides.svg" width="22" valign="middle" alt=""> Alignment Guides
@@ -124,7 +124,7 @@ Signed releases update themselves with [Sparkle](https://sparkle-project.org), a
 | Show Hint Bar | General | On (default) / Off | Show the keyboard shortcut hint bar (both commands) |
 | Check for Updates Automatically | General | On / Off | Sparkle automatic update checks |
 | Measure Shortcut | Measure | Key combo | Global hotkey for Measure |
-| Count 1px Borders | Measure | Smart / Always / Never | Whether 1px borders count in measurements; Smart counts them or not, whichever fits the 4px grid. A green tick marks an edge where a border was counted |
+| Count 1px Borders | Measure | On (default) / Off | A box measures with its own 1px border, not its neighbors' or a divider; off, no border counts. A green tick marks an edge where a border was counted |
 | Alignment Guides Shortcut | Alignment | Key combo | Global hotkey for Alignment Guides |
 | Remember Color and Direction | Alignment | On / Off (default) | Start each session with the guide color and direction you used last |
 

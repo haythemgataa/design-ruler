@@ -16,9 +16,9 @@ final class CaptureBytesTests: XCTestCase {
     }
 
     private func assertReadsRight(_ image: CGImage, _ what: String, dithered: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
-        let shot = Screenshot(image, scale: 2, borders: .smart)
+        let shot = Screenshot(image, scale: 2, borders: .on)
         for probe in scene.probes where !(dithered && probe.needs == .cleanPixels) {
-            XCTAssertEqual(shot.reading(at: probe.at), probe.expect[.smart], "\(what): \(probe.name)", file: file, line: line)
+            XCTAssertEqual(shot.reading(at: probe.at), probe.expect[.on], "\(what): \(probe.name)", file: file, line: line)
         }
     }
 

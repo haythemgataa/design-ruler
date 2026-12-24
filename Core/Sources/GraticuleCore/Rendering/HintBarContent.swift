@@ -50,20 +50,15 @@ package final class HintBarState: ObservableObject {
 
     package init() {}
 
-    /// Whether the current flash represents zooming in (x2, x4) vs out (x1).
+    /// Whether the current flash represents zooming in (x2, x4…) vs out (x1).
     package var isZoomingIn: Bool {
-        zoomFlashText == "x2" || zoomFlashText == "x4"
+        zoomFlashText != nil && zoomFlashText != "x1"
     }
 
-    package func flashZoomLevel(_ level: ZoomLevel) {
+    /// Flash the zoom the Z key just asked for.
+    package func flashZoom(_ zoom: CGFloat) {
         flashWorkItem?.cancel()
-
-        let text: String
-        switch level {
-        case .one:  text = "x1"
-        case .two:  text = "x2"
-        case .four: text = "x4"
-        }
+        let text = "x\(Int(zoom.rounded()))"
 
         zoomFlashText = text
 

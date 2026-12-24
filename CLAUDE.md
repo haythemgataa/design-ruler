@@ -18,7 +18,7 @@ Arrow keys skip past edges. Drag to select regions (snap-to-edges). ESC exits.
 presets). Hover a line to see "Remove" state, click to delete. ESC exits.
 
 Both commands support multi-monitor (one window per screen, cursor activates)
-and zoom (Z cycles 1x → 2x → 4x, cursor-anchored, pans 1:1 with the cursor).
+and zoom: a glass lens on the cursor that enlarges the pixels under it, up to 16x (scroll, pinch or Z).
 
 Around them: menu bar icon, configurable global keyboard shortcuts,
 onboarding, settings window (preferences, launch at login, Sparkle
@@ -65,14 +65,15 @@ Core (Core/) — GraticuleCore, a local Swift package with no dependencies (open
       │   ├─ OverlayWindow.swift        — shared window base (config, tracking, throttle)
       │   ├─ ScreenCapture.swift        — shared ScreenCaptureKit batch capture (all screens, 5s cap)
       │   ├─ CoordinateConverter.swift  — AppKit ↔ CG point + rect conversion
-      │   ├─ ZoomState.swift            — ZoomLevel enum, ZoomState, capture ↔ window mapping
+      │   ├─ Lens.swift                 — the zoom lens: its look (LensLook), geometry (Lens) and easing (ZoomControl)
+      │   ├─ ZoomState.swift            — what is left of the full-screen zoom: Alignment Guides still places lines through it, always at 1x
       │   ├─ CursorManager.swift        — state machine, 5 states, cursorUpdate pattern
       │   └─ PermissionChecker.swift    — screen recording check/request
       ├─ Measure/
       │   ├─ MeasureCoordinator.swift   — open class, OverlayCoordinator subclass
       │   ├─ MeasureWindow.swift        — OverlayWindow subclass, edge detection + drag
-      │   ├─ EdgeDetector.swift         — one screen's detector: skip state, border mode (smart corrections), snap
-      │   ├─ ColorMap.swift             — the capture's bytes, the edge scan (flat / trend), 1px borders, drag snap
+      │   ├─ EdgeDetector.swift         — one screen's detector: skip state, Count 1px Borders, snap
+      │   ├─ ColorMap.swift             — the capture's bytes, the edge scan (flat / trend), 1px borders and whose they are, drag snap
       │   ├─ DirectionalEdges.swift     — EdgeHit + DirectionalEdges models
       │   ├─ CrosshairView.swift        — 4 lines, cross-feet, W×H pill (via PillRenderer)
       │   ├─ SelectionManager.swift     — drag lifecycle, edge snapping, hover tracking
@@ -92,7 +93,8 @@ Core (Core/) — GraticuleCore, a local Swift package with no dependencies (open
           ├─ PillRenderer.swift         — shared pill factories, font, paths, text, shadows
           ├─ HintBarView.swift          — glass hint bar, slide animation, expand/collapse
           ├─ HintBarContent.swift       — SwiftUI keycap layouts, HintBarTextStyle
-          ├─ ZoomPill.swift             — zoom level pill, while the hint bar is hidden
+          ├─ ZoomLens.swift             — the lens's layers: shadow, glass, mark groups, the level under it
+          ├─ LensRenderer.swift         — the lens's glass, drawn off screen by a Metal shader
           ├─ OverlayStyle.swift         — public: the pill font and guide colors, for the app's pictures of the overlay
           ├─ Easing.swift               — public: phase() and the easing curves
           ├─ DesignTokens.swift         — centralized colors, radii, durations, BlendMode
@@ -132,12 +134,12 @@ Scripts (scripts/)
 - Shared base classes: `OverlayCoordinator` (lifecycle) and `OverlayWindow` (window setup).
   Each command subclasses both, providing only command-specific factory/hook overrides.
 - Single class for edge detection (no ImageEdgeDetector wrapper).
-- EdgeHit is small: `distance`, `screenPosition` (where the edge is on its axis, CG coords; nothing
-  reads it yet) and `borderAbsorbed` (a 1px border is counted: the green tick).
+- EdgeHit is small: `distance` and `borderAbsorbed` (a 1px border is counted: the green tick).
+  `DirectionalEdges.origin` is the corner of the cursor's pixel that every distance is measured from.
 - Detection is tested without a screen: `swift test --package-path Core` (section 6).
 - Multi-monitor: `OverlayCoordinator.run()` captures all screens before creating any windows.
-- Zoom: `ZoomState` is a value type owned per-`OverlayWindow`. Only the screenshot
-  content layer scales; overlay UI stays screen-space. See section 8.
+- Zoom is a lens on the cursor (section 8). Nothing else scales or pans: a point of the window is
+  always the same point of the capture.
 - CursorManager: centralized state machine using `NSCursor.set()` + `cursorUpdate(with:)`.
 - Global state (color, direction) lives in coordinator subclasses, synced via callbacks.
 - Design tokens: all shared colors, radii, durations, blend mode in `DesignTokens.swift`.
@@ -195,7 +197,7 @@ Remove debug logging entirely instead of gating with `#if DEBUG`.
 - Screen captures (ScreenCaptureKit CGImages) → CG coords
 - ColorMap pixel buffer → CG coords
 - CrosshairView draws in AppKit coords
-- EdgeHit.screenPosition → CG coords
+- DirectionalEdges.origin → CG coords
 
 ### Conversion
 ```swift
@@ -250,7 +252,7 @@ The cursor screen gets the hint bar; other screens get `hideHintBar: true`.
 ## 6. Edge Detection Algorithm
 
 `ColorMap` holds one screen's capture and scans it. `EdgeDetector` adds the cursor, the arrow-key
-skips and the Count 1px Borders mode. `swift test --package-path Core` covers all of it (see Tests below).
+skips and Count 1px Borders. `swift test --package-path Core` covers all of it (see Tests below).
 
 ### The capture's own bytes
 `ColorMap(capture:)` reads the capture's bytes as they are (BGRA from ScreenCaptureKit; the order of
@@ -292,15 +294,56 @@ At each edge the scan also looks for a 1px border starting there: a line of one 
 2 levels) no wider than a point, with a change of 4 or more on its far side, after which the color
 settles (a tight shadow goes on fading). A single pixel only counts if it turns back on some channel
 (darker than both sides, say), so anti-aliasing is never a border, and a hairline (one device pixel
-at 2x) counts as its own width. One scan serves the three modes; the mode decides whether the border
-counts (`corrections` preference, shown as "Count 1px Borders": Smart / Always / Never):
-- **smart** — tries all 4 combinations per axis (each end with or without its border) and picks
-  the first whose size lands on the 4px grid, counting borders where it can
-- **include** — counts every 1px border a line reaches, a neighbor's too: from outside a bordered
-  box the reading is 1 more per border
-- **none** — never counts one
+at 2x) counts as its own width.
+
+**Whose border it is** decides whether it counts (Count 1px Borders, on by default). A border goes
+around its box, so at its ends it turns toward the box:
+- **It turns back around where the scan came from**: the border of the box being measured. Counted,
+  so a bordered box reads its outer size, whatever the number.
+- **It turns away**: a neighbor's border. Not counted, so a gap reads the gap.
+- **It turns neither way, or both**: a divider, a grid line, a border two boxes share, a line whose
+  ends are off the screen or under something. Not counted.
+
+`ColorMap.side(ofBorderAt:)` follows the line both ways along its length to where it stops being
+that line, and reads the turn there:
+- A square corner: over the line's last pixels, its color carries on to one side for 3 pixels.
+- A rounded corner: the line drifts toward its box, so of its two pixels the one away from the box
+  loses the border's color first. A line one pixel wide (a border at 1x, a hairline) has no two
+  pixels to compare: it is followed into the curve, a pixel over at most on each row, for as long
+  as it stands out from the pixels around it.
+- A turn weighs as much as the color it turns into differed from the border's, and one side has to
+  weigh twice the other. A shadow that happens to have the border's color where the line ends
+  weighs next to nothing.
+
+A drag is around its object, so the object's border is its own and counts. After an arrow-key skip
+the line ends in another box, whose far border is that box's own and counts. With the switch off
+no border counts and none of this runs. It costs about 13 µs a mouse move.
 
 A counted border gets the green tick (`EdgeHit.borderAbsorbed`).
+
+**A border under a shadow.** A card with a 1px border and a shadow, the web's usual card, has no
+settled color behind its border: the shadow starts at about the border's color and goes on fading,
+as it does where a shadow alone leaves a card. Three things tell the two apart:
+- **Exactly one color.** The line's pixels are a level apart at most for a point, and what follows
+  isn't a shadow leaving smoothly: a channel turns back behind the line, or the fade starts at its
+  steepest (a shadow steepens little by little). Such a line stands out at 3 levels, or at 2 when
+  a channel turns back.
+- **Three rows.** The capture's dither can fake that on one row of pixels, so the rows on both
+  sides have to show the same line (`proven`).
+- **Along the line.** Where nothing behind the line tells (it blends into the shadow), the scan
+  follows it along the side of its box, up to 256 points, to where the shadow is lighter (near a
+  corner) and gives it away. It goes on past whatever touches the line on the way, such as a
+  divider inside the card. The reading is then the same anywhere inside the card.
+
+Coming from outside, through the shadow, the trend breaks a pixel or two before the border, or
+runs over it and breaks at the card. `borderReached` looks for the same kind of line just before
+the card and puts the edge where it begins, so a gap reads card to card and a drag snaps to the
+border box.
+
+Limits: this takes two pixels a point and pixels the capture hasn't dithered. At 1x, or in what an
+AppKit view draws itself on a wide-gamut display, a border against its own shadow may not count
+(1 short per border) and a gap beside it can read a point or two off. A shadow with no blur
+(`0 1px 0`) is a line, and counts as one.
 
 ### Retina Scale Factor
 ```swift
@@ -328,26 +371,40 @@ line would disappear.
 `ColorMap.snap` scans inward from 7 points on each side of the dragged rect, with the same scan as
 hovering: it passes a shadow and stops at the card or window that casts it. Each side takes its
 outermost hit (at least 2 of the 7 must find an edge, or the snap fails and the selection shakes).
-The mode then applies to the object's own 1px border as it would to a hover inside it, so a drag
-around a box reads what hovering in it reads.
+With Count 1px Borders on, the object's own 1px border is part of it, as it is for a hover inside,
+so a drag around a box reads what hovering in it reads.
 
 ### Screen Boundary Handling
 - Clamp cursor pixel coords: `min(max(px, 0), width - 1)`
 - When no edge detected (nil), use screen boundary as endpoint
 - Always draw all 4 crosshair lines (to edge or to screen boundary)
 - Only draw cross-foot marks at detected edges, not screen boundaries
-- Dimension pill: `edges.left?.distance ?? (cursor.x - bounds.minX)`
+- Dimension pill: a line with no edge counts to the screen's edge from `edges.origin`, the same
+  corner the edges are measured from: `edges.left?.distance ?? (edges.origin.x - screen.minX)`
+
+### Where the Crosshair Is Drawn
+Every distance is measured from the top-left corner of the pixel under the cursor (`edges.origin`),
+not from the cursor, which can be anywhere on that pixel. `MeasureWindow.showCrosshair` maps that
+corner to the window (through the zoom) and `CrosshairView.update` ends each arm at corner ± distance
+× zoom, so the end marks sit exactly on their edges. While zoomed the crosshair itself sits on the
+middle of that pixel and steps from pixel to pixel; at 1x it stays on the cursor.
 
 ### Tests
 `swift test --package-path Core` (CI runs it). `Tests/GraticuleCoreTests/Support/Scenes.swift`
-describes four scenes (flat cards, borders, gradients, shadows) with the reading every hover and drag
-should give in each mode. Each scene is read drawn in code at 2x and 1x, dithered in code, and from
+describes five scenes (flat cards, borders, gradients, shadows, bordered cards with shadows) with the reading every hover and drag
+should give with Count 1px Borders on and off. Each scene is read drawn in code at 2x and 1x, dithered in code, and from
 two captures of a MacBook Pro's display (`Fixtures/`: the scene in a web view, and drawn by an AppKit
 view, which that display's capture dithers), at a spread of cursor positions around each case.
 - Changing a scene's boxes means retaking the captures: `Core/Tests/FixtureCapture/capture.sh`.
 - `Reports/` holds three tests that only write a table when their environment variable is set:
   readings (`READINGS=file`), arrow-key sequences (`SKIPS=file`), speed (`SPEED=1`, use `-c release`).
 - A new detection rule gets a case in `Scenes.swift` first.
+- A scene or a case says what it needs from the image (`needs`: two pixels a point, undithered
+  pixels) and is left out where the image doesn't have it. `raised` (borders under shadows) needs both.
+- Real pages differ from the scenes in ways that matter: the border-under-a-shadow rules came from
+  reading twelve common shadow recipes (Tailwind, Bootstrap) in a web view against the sizes the
+  DOM gives. Check a rule about borders or shadows that way too, on both a P3 and an sRGB display:
+  their captures hold different numbers for the same colors.
 
 ---
 
@@ -380,102 +437,100 @@ uses no red accent, although the app icon has a red hairline.
 
 ## 8. Zoom
 
-Z cycles zoom 1x → 2x → 4x → 1x. Shared infrastructure in `OverlayWindow`,
-so both commands get it for free. Models live in `ZoomState.swift`.
+Zoom is a lens: a glass circle on the cursor that shows the screenshot enlarged around the pixel
+under it. Nothing else on screen scales or pans, so a point of the window is always the same point
+of the capture, at any zoom. Both tools get it from `OverlayWindow`.
 
-### Two Coordinate Spaces
-Zoom introduces a third space on top of AppKit/CG (see section 4):
+### Input
+- **Scroll** (a wheel or two fingers) and **pinch** zoom smoothly, anywhere from 1x to 16x.
+  `scrollWheel` adds 0.006 doublings per point scrolled (a wheel notch is a quarter doubling),
+  `magnify` adds `log2(1 + magnification)`.
+- **Z** steps to the next whole doubling (2x, 4x, 8x, 16x) and back to 1x after the highest. It is
+  matched by the character it types (`charactersIgnoringModifiers == "z"`), not `keyCode` 6, so
+  it follows AZERTY/QWERTZ; non-Latin layouts fall back to keyCode 6. Key repeats are ignored.
+- `ZoomControl` (in `Lens.swift`) holds what was asked for as a level: log2 of the zoom.
 
-- **capture space** — coordinates in the original unzoomed screenshot.
-  All persistent state (edges, selections, guide lines) is stored here.
-- **window space** — where things actually appear on screen right now.
-  Depends on the current zoom level and pan offset.
+### Easing
+`OverlayWindow.zoom` starts a `CADisplayLink`. Each frame, `zoomFrame` moves the zoom on screen a
+fixed share of the remaining *ratio* toward the one asked for (`ZoomControl.eased`, time constant
+`LensLook.zoomTime / 4`), so 2x to 4x moves like 4x to 8x, and pauses the link once it lands.
+Every frame redraws the glass, so the window keeps changing for as long as it runs (section 18).
+Reduce Motion jumps straight there.
 
-`ZoomState.swift` provides the mapping functions:
-```swift
-windowPointToCapturePoint(_:zoomState:screenSize:)  // window → capture
-capturePointToWindowPoint(_:zoomState:)             // capture → window
-panOffsetForZoom(cursorWindowPoint:currentZoom:newLevel:screenSize:)
-panOffsetForMove(from:to:zoomState:screenSize:)     // pan for a mouse move
-clampPanOffset(_:zoomLevel:screenSize:)
-```
+### The Lens (`Lens`)
+A value for one frame: `zoom`, `focus` (the middle of the pixel under the cursor: the point it
+enlarges around) and `middle` (where the lens's own middle is on screen: a corner of that pixel).
+- `shown(_:)` maps a window point to where it shows in the lens: `middle + (point − focus) × zoom`.
+  Everything a tool draws in the lens goes through it.
+- The diameter opens to 320pt over the first doubling (eased) and grows 100pt with every further
+  one: 420 at 4x, 520 at 8x, 620 at 16x.
+- `flatRadius` is 75% of the radius: the flat middle, where pixels are exactly where they show.
+- `LensLook` holds the look's numbers, as settled in a browser prototype. Settle changes there first.
+- `aimLens(at:)` puts the lens on a screenshot pixel on every mouse move, before the subclass
+  handles the move; the lens is drawn after. Measure aims it again at the pixel its detector read
+  (`edges.origin`), so the lens and the reading can't be a pixel apart.
 
-**Rule**: convert incoming cursor points to capture space before detection or
-storage; convert stored points back to window space for rendering. At 1x with
-zero pan both conversions are the identity.
+### The Glass (`LensRenderer`)
+A Metal shader, compiled from source at run time. Every point of the circle looks up one screenshot
+pixel (nearest, never averaged, so nothing blurs). In the flat middle the lookup is exact. Toward
+the edge the glass curves and the lookup bends back toward the middle (`bend`), red, green and blue
+a little apart (`colorFringe`), with a highlight and a shade (`depth`) and a ring of ticks that
+turns 45° per doubling, like a focus ring.
+- The system's glass (`NSGlassEffectView`, regular or clear) can't be the lens: it blurs whatever
+  is under it. It stays in the hint bar.
+- It draws off screen into one of two `IOSurface`s, and the `glass` layer shows that surface (two,
+  because a layer only notices new contents when the object changes). No `CAMetalLayer`: a
+  drawable can be held back by the display and block the main thread.
+- The surface is tagged with the screenshot's color space and the texture holds the screenshot's
+  bytes as they are, so the enlarged pixels have the colors of the screen around them.
+- The lens's middle is the middle of the surface, a pixel boundary: at a whole zoom every
+  screenshot pixel covers whole pixels of the screen.
+- The shader compiles when the first overlay opens (about 160ms, in the background). The
+  screenshot goes to the GPU when the lens first opens on that screen and is let go when it closes
+  for good (`releaseGlass`): most sessions never zoom, and it is a screen's worth of memory.
+- Until the glass is ready, and on a Mac with no GPU to draw with, `ZoomLens` shows the same
+  enlarged pixels in a plain masked layer.
+- One draw takes about 0.3ms. `draw` waits for it, so the picture and the layers change together.
 
-### Content Layer
-`OverlayWindow.setupContentLayer(screenshot:screenSize:)` creates the CALayer
-that holds the screenshot and receives the zoom transform. Only the screenshot
-scales — crosshair, pills, guide lines, and hint bar live outside the content
-layer so they stay at screen-space size.
+### Layers (`ZoomLens`)
+`root` holds, bottom to top: the shadow, the plain fallback, the glass, two mark groups, and the
+zoom's level under the lens ("×4", "×2.8"). Each tool adds `root` above everything the lens should
+cover, and moves what must stay readable out from under it:
+- **Measure**: in the crosshair view, over the crosshair and the selections, under the size pill,
+  which sits off the lens's lower right while it is open.
+- **Alignment Guides**: in a view of its own over every guide and pill. The preview's pill sits
+  past the lens and its level, along the line.
 
-- `anchorPoint` MUST be `(0, 0)`. All zoom math assumes origin-based scaling;
-  the default `(0.5, 0.5)` scales from center and breaks both cursor anchoring
-  and pan clamping.
-- `magnificationFilter` / `minificationFilter` = `.nearest` for crisp pixels.
-- `ZoomState.contentTransform` composes scale then translate (translate applied
-  in scaled space, so pan offsets stay in capture units).
+The mark groups (`marks`, blended by difference as one group, and `colors`, unblended) are clipped
+to the flat middle and use the window's coordinates. Tools draw in them through `Lens.shown`:
+- Measure: the crosshair on the middle of the measured pixel with its arms on the enlarged edges
+  (green end marks in `colors`), every selection's outline, and a grid of points.
+- Guides: every guide and the preview line.
 
-### Zoom Toggle (`handleZoomToggle`)
-Z is matched by the character it types (`charactersIgnoringModifiers == "z"`), not
-`keyCode` 6, so it follows AZERTY/QWERTZ; non-Latin layouts fall back to keyCode 6.
-Key repeats are ignored.
-0. `cancelPanAnimations()` — Measure drops an in-flight peek, restoring the home pan
-1. Compute the next level via `ZoomLevel.next()`
-2. `panOffsetForZoom` solves for the pan that keeps the cursor's pixel fixed
-3. `clampPanOffset` keeps the viewport inside the capture bounds
-4. Animate `contentLayer.transform` over `DesignTokens.Animation.zoom` (0.25s)
-5. `isAnimatingZoom` suppresses pan updates for the animation duration (a generation
-   counter stops an earlier Z press's timer from clearing it mid-animation)
-6. `zoomDidChange()` — subclass hook (guides reposition their lines here)
+An edge or a line outside the flat middle gets no mark in the lens: in the curved edge a pixel isn't
+where it shows.
 
-### Pan (`updateZoomPan`)
-Called on every mouse move, BEFORE the subclass's `handleMouseMoved` (after the
-`cancelPanAnimations` hook, where Measure cancels an in-flight peek), with the
-previous cursor (`lastCursorPosition`) and the new one. Guarded by `isZoomed`,
-`!isAnimatingZoom`, `!isPeekAnimating`. `panOffsetForMove` gives 1:1 cursor tracking:
-the cursor's window point maps to the capture point it would be over at 1x, so the
-screen's edges reach the capture's edges.
+The grid is one square per point, the unit sizes are shown in (two screenshot pixels on a Retina
+display), on the screen's own point boundaries. It comes in between 4x and 8x and fades toward the
+edge of the flat middle.
 
-Measure's drag holds the view still (`mouseDragged` doesn't pan), so the selection
-follows the cursor on screen; panning would grow it zoom × faster than the cursor.
-That leaves the view out of step. Drag events record the cursor with
-`trackCursorWithoutPanning(to:)`, and the next moves close the gap in proportion to
-the distance moved toward the screen edge the cursor heads for, per axis: no jump,
-the content never moves with the cursor, and the view is back in step at the edge.
-In step, `panOffsetForMove` is exactly 1:1 tracking.
+### Hooks and Reset
+- `lensDidChange()` runs on every frame of a zoom change, after the lens is redrawn: subclasses
+  redraw what they show in the lens and move what it would cover.
+- `trackCursor(to:)` keeps the lens on the cursor for events that aren't plain moves (Measure's
+  clicks and drags: the lens follows a drag and shows its corner enlarged).
+- `resetZoom()` closes the lens at once and lets go of the glass. `OverlayCoordinator` calls it on
+  exit and when the cursor leaves for another screen: each window has its own lens.
+- The hint bar's Z keycap flashes the zoom a Z press asked for (`flashZoom`).
 
-### Reset
-`resetZoom()` snaps back to 1x with identity transform, then calls `zoomDidChange()`
-so selections and guide lines re-project. Called by
-`OverlayCoordinator` on exit and when deactivating a window during a
-monitor switch — each window owns an independent `ZoomState`, so zoom does
-not follow the cursor across screens.
+### What the Lens Hides
+On the cursor it covers a ring of the page that it doesn't show: at 4x, what lies between 39pt
+(what the flat middle reaches) and 210pt (its radius) from the cursor. W × H still reads right, and
+the arms outside the lens still run to their edges.
 
-### Zoom Level Feedback
-- Hint bar visible: `hintBarView.flashZoomLevel(_:)` — the Z keycap
-  cross-fades "Z" out (scale 0.6 + blur) and the level text ("x2") in
-- Hint bar hidden: `showZoomFallbackPill(level:)` — subclass-provided pill,
-  debounced auto-hide
-
-### Peek Pan (Measure only)
-When an arrow-key skip lands on an edge outside the zoomed viewport,
-`MeasureWindow.peekToEdge` pans to reveal it, holds, then returns:
-- pan-out `peekPan` (0.2s) → hold `peekHold` (0.6s) → return `peekReturn` (0.2s)
-- The crosshair layer gets a counter-translation so it visually travels with
-  the content instead of staying pinned to the cursor
-- A `DispatchWorkItem` drives the return phase; mouse movement, a click or Z cancels
-  it via `cancelPeek()` (user is taking over), which restores `peekHomePan`. A click
-  must cancel before it maps the cursor (`mouseDown`): the crosshair travels with the
-  peeked content, away from the hidden cursor
-- `peekHomePan` holds the cursor-tracking pan while a peek is in flight; a second
-  arrow press measures from it, not from the peeked pan
-- `peekGeneration` is bumped on every peek and cancel; the return item and its
-  completion only act if the generation still matches
-- Visibility test uses a 20px margin at the viewport edges
-- Past the last edge the line runs to the screen edge, and the peek reveals that
-- No-op at 1x
+### Left Over
+Alignment Guides still passes a `ZoomState` through its line code, always 1x with no pan
+(`ZoomState.swift`). It changes nothing and is to be removed with those parameters.
 
 ---
 
@@ -551,7 +606,7 @@ UserDefaults via `AppPreferences`:
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | hideHintBar | Bool | false | Read and written inverted as `AppPreferences.showHintBar`: the Show Hint Bar switch (General tab, on by default) |
-| corrections | String | "smart" | "Count 1px Borders" menu: Smart / Always / Never (values smart, include, none; Measure tab) |
+| corrections | String | unset | Read and written as `AppPreferences.countsBorders`: the Count 1px Borders switch (Measure tab, on by default). "none" is off, anything else on ("own" once the switch is used), so a choice from the Smart / Always / Never menu it replaced carries over: Never as off, the other two as on |
 | remembersGuideStyle | Bool | false | Remember Color and Direction: start Guides with `guideStyle`/`guideDirection` (Alignment tab) |
 | guideStyle | String | "dynamic" | Color the last Guides session ended with (`GuideLineStyle` raw value). Saved even while Remember is off |
 | guideDirection | String | "vertical" | Direction the last Guides session ended with: vertical, horizontal. Saved even while Remember is off |
@@ -575,12 +630,11 @@ UserDefaults via `AppPreferences`:
 - **Shift+arrow**: un-skip (bring edge closer)
 - **Mouse move**: resets all skip counts
 - **Drag**: select region with snap-to-edges; the snap follows Count 1px Borders like a hover does.
-  A drag under 4x4pt is dropped; one with no object inside shakes. While
-  zoomed the view holds still during the drag and eases back into step as the mouse moves on
+  A drag under 4x4pt is dropped; one with no object inside shakes. The zoom lens follows the drag
 - **Hover selection**: pointing hand cursor, click to remove
-- **Z**: cycle zoom 1x → 2x → 4x → 1x (cursor-anchored)
-- **Arrow keys while zoomed**: peek pan reveals off-viewport edges, then returns
-- **ESC**: exits silently, restores the cursor, resets zoom
+- **Scroll, pinch or Z**: zoom, a lens on the cursor up to 16x. The crosshair shows again inside
+  it, and the size sits beside it
+- **ESC**: exits silently, restores the cursor, closes the lens
 - **Pill flip**: animates 0.15s easeOut when swapping sides near edges
 
 ### Alignment Guides
@@ -590,19 +644,18 @@ UserDefaults via `AppPreferences`:
 - **Tab**: toggle preview direction (vertical ↔ horizontal)
 - **Spacebar**: cycle color (dynamic → red → green → orange → blue)
 - **Click**: place guide line at cursor (with position pill showing X or Y coord)
-- **Hover placed line**: 5px screen-space threshold (divided by zoom scale for
-  the capture-space comparison), line turns red+dashed, "Remove" pill,
+- **Hover placed line**: within 5px of it, line turns red+dashed, "Remove" pill,
   pointing hand cursor
 - **Click hovered line**: removes it (it opens at the click and runs off both edges)
 - **Conflict resolution**: hover-first — clicking a hovered line removes it;
   clicking where no line is hovered places a new one
-- **Z**: cycle zoom 1x → 2x → 4x → 1x; placed lines stay on the same pixels
-- **ESC**: exits, resets zoom
+- **Scroll, pinch or Z**: zoom, a lens on the cursor; every guide shows again inside it
+- **ESC**: exits, closes the lens
 
 ### Shared
 - Multi-monitor: one window per screen, mouse enter/exit activates
-- Zoom: per-window state, resets to 1x when leaving a screen
-- Zoom feedback: hint bar Z keycap flashes the level; fallback pill when hidden
+- Zoom: a lens per window, closed when the cursor leaves that screen
+- Zoom feedback: the level under the lens; the hint bar's Z keycap flashes it on a Z press
 - Hint bar: expanded → collapsed after 3s, bottom ↔ top slide
 - 10-minute inactivity watchdog auto-exits
 - SIGTERM during a session restores the cursor, then quits the app. `handleExit()` restores `SIG_DFL` so the app is killable between sessions
@@ -658,7 +711,7 @@ feedback before the selection is dismissed. A drag under 4x4pt is dropped withou
 A placed guide grows out of the click to both edges (`drawOut`, `guideDraw` 0.32s easeOut). The
 preview line underneath is hidden until the cursor moves on: it would hide the growth, and two dynamic
 lines cancel out. A removed guide opens at the click and its halves run off the screen (`part`,
-`guidePart` 0.22s easeIn). A pan or zoom ends a running draw-out at once.
+`guidePart` 0.22s easeIn).
 
 ### Color Ring (ColorRingIndicator)
 Five segments around the cursor that turn like the loupe's bezel: the current color is always where the
@@ -674,24 +727,16 @@ brings the position pill back.
   guide's 1pt open, with `lineDashPhase` keeping it centered while the segment grows
 - With Reduce Motion it only fades
 
-### Zoom Transform (OverlayWindow)
-`contentLayer.transform` animates over `DesignTokens.Animation.zoom` (0.25s
-easeOut) on each Z press. `isAnimatingZoom` blocks `updateZoomPan` for the
-duration so mouse movement can't fight the animation. Pan updates during
-normal movement are instant (`CATransaction.instant`).
+### Zoom Lens (OverlayWindow)
+A change of zoom eases frame by frame on a display link (section 8): the lens opens out of the
+cursor over the first doubling, grows with each further one, and its ring of ticks turns with it.
+Mouse movement never waits for it.
 
 ### Zoom Level Flash (HintBarContent)
-The Z keycap cross-fades between "Z" and the level text ("x2"/"x4"/"x1") over
+The Z keycap cross-fades between "Z" and the level text ("x2", "x4", "x8", "x16", "x1") over
 0.2s easeOut: outgoing glyph scales to 0.6 with a 4pt blur while the incoming
 level text fades in. Driven by the `zoomFlashText` published property, cleared
 on a timer.
-
-### Peek Pan (MeasureWindow)
-Three phases when an arrow-key skip targets an edge outside the zoomed
-viewport: pan-out (`peekPan` 0.2s) → hold (`peekHold` 0.6s) → return
-(`peekReturn` 0.2s). The crosshair layer receives an inverse translation so it
-travels with the content. Return phase runs from a cancellable
-`DispatchWorkItem`; `isPeekAnimating` guards pan updates.
 
 ### Launch Animations (Launch/)
 Every tool opens with its own, on the cursor's screen only: a small drawing around the cursor that puts
@@ -804,7 +849,7 @@ private func launchMeasure() {
     guard canRecordScreen() else { return }
     hotkeyController.sessionStarted(command: .measure)
     let prefs = AppPreferences.shared
-    MeasureCoordinator.shared.run(hideHintBar: !prefs.showHintBar, corrections: prefs.corrections)
+    MeasureCoordinator.shared.run(hideHintBar: !prefs.showHintBar, countsBorders: prefs.countsBorders)
 }
 
 private func launchAlignmentGuides() {
@@ -894,7 +939,7 @@ Session guards prevent overlapping invocations:
 - General: header (name with a Beta badge for 0.x versions, "Version X (build)", Check for
   Updates…), Launch at Login, Show Hint Bar, auto-update toggle, footer (copyright, View on GitHub)
 - Measure: header, Keyboard Shortcut row (recorder, footer on toggle-off / cross-switch), Measurements
-  (Count 1px Borders menu: Smart / Always / Never, with a short per-mode explanation; the footer says the green tick
+  (Count 1px Borders switch, with a short explanation of what on or off does; the footer says the green tick
   `CrosshairView` draws marks an edge whose border was counted, with "green" in that color)
 - Alignment: header, Keyboard Shortcut row (same), Guides (Remember Color and Direction →
   `remembersGuideStyle`)
@@ -902,7 +947,7 @@ Session guards prevent overlapping invocations:
   unsigned beta) disable Check for Updates and the auto-update toggle, and the toggles' footer links
   to GitHub Releases
 - Every row uses `SettingLabel`: title and a one-line explanation, no icon.
-  Count 1px Borders' explanation follows the selected mode. `ShortcutRow(command:)` wraps
+  Count 1px Borders' explanation follows the switch. `ShortcutRow(command:)` wraps
   `ShortcutRecorder`, which rejects the other command's shortcut (read from KeyboardShortcuts, so it
   works across the Measure and Alignment tabs and in onboarding); the row replaces its explanation
   with an orange warning
@@ -1099,24 +1144,6 @@ Bugs encountered and fixed — avoid re-introducing these:
   called once at init doesn't survive library observer changes. Use
   `NSMenuDelegate.menuNeedsUpdate` to re-apply shortcuts on every menu open.
 
-- **Content layer anchorPoint default breaks zoom**: `setupContentLayer` must
-  set `anchorPoint = (0, 0)`. `panOffsetForZoom` and `clampPanOffset` both
-  assume origin-based scaling; the CALayer default `(0.5, 0.5)` scales from
-  center, so the cursor anchor drifts and the pan clamp lets the viewport
-  slide off the capture.
-
-- **Storing overlay state in window space**: edges, selections, and guide lines
-  must be stored in capture space. Window-space state silently desyncs from
-  the pixels it describes the moment zoom or pan changes.
-
-- **Screen-space thresholds compared against capture-space distances**: divide
-  by the zoom scale first (`GuideLineManager` uses `5.0 / zoomState.level.rawValue`).
-  Otherwise hover targets get 2x/4x harder to hit while zoomed.
-
-- **Pan updates fighting an in-flight animation**: `updateZoomPan` must bail on
-  `isAnimatingZoom` and `isPeekAnimating`. Without the guards a mouse move
-  mid-animation snaps the content and the animation visibly stutters.
-
 - **Building with an SDK older than macOS 26**: `HintBarView` / `HintBarContent` use
   `NSGlassEffectView`, `GlassEffectContainer` and `.glassEffect`. `#available(macOS 26.0, *)`
   only guards at runtime; compiling still needs the macOS 26 SDK (Xcode 26). CI and release
@@ -1131,36 +1158,17 @@ Bugs encountered and fixed — avoid re-introducing these:
   `scripts/check-library-validation.sh` guards both workflows. The CI launch smoke test can't
   catch it: GitHub's macOS runners have SIP disabled, so library validation isn't enforced.
 
-- **Converting the cursor with the previous frame's pan**: `OverlayWindow.mouseMoved`
-  must call `updateZoomPan` BEFORE `handleMouseMoved`. Otherwise the subclass maps
-  the cursor to capture space with the stale pan, and edges, guide previews, and
-  hit-tests land (zoom − 1) × the last mouse delta off the cursor, staying wrong
-  after the mouse stops. Cancel pan-blocking animations (peek) in
-  `cancelPanAnimations`, not in `handleMouseMoved`, or the pan update bails.
-
-- **Snapping the pan back after a zoomed drag**: the drag holds the view still, and
-  `updateZoomPan` used to solve the 1:1 pan from the cursor alone, so the first move after
-  releasing jumped the screen by (zoom − 1) × the drag (900px for a 300pt drag at 4x).
-  Drags also never updated `lastCursorPosition`, so Z right after a drag zoomed around the
-  point the drag began. Record drag positions (`trackCursorWithoutPanning`) and pan from
-  the previous cursor and pan (`panOffsetForMove`), which eases back into step.
-
-- **A click mapped with a peek's pan**: during a peek the crosshair moves with the content,
-  away from the hidden cursor. `mouseDown` used the peeked pan, so a drag began the peek's
-  distance from the crosshair, and the peek's return then panned the view mid-drag.
-  `mouseDown` cancels the peek and applies the home pan first.
-
 - **Letter shortcuts by keyCode**: keyCode 6 is Z only on QWERTY (W on AZERTY, Y on
   QWERTZ). Match letters by `charactersIgnoringModifiers`, falling back to the keyCode
   only for layouts without Latin letters.
 
-- **Uncancellable completion timers**: a nested `asyncAfter` that clears
-  `isPeekAnimating` / `isAnimatingZoom` can fire during a newer peek or zoom and clear
-  its flag mid-animation (a stuck translated crosshair, a pan that fights the zoom).
-  Guard such callbacks with a generation counter.
+- **Uncancellable completion timers**: a nested `asyncAfter` that clears an "animating" flag can
+  fire during a newer animation and clear its flag midway (the old full-screen zoom and its peek
+  did). Guard such callbacks with a generation counter, or drive the animation frame by frame as
+  the zoom lens does.
 
 - **Measure without `initCursorPosition()`**: `lastCursorPosition` stays (0,0) until the
-  first mouse move, so Z before moving zooms toward the bottom-left corner. Both
+  first mouse move, so a zoom before moving opens the lens at the bottom-left corner. Both
   `showInitialState()` and `activate()` must seed it.
 
 - **`signal(SIGTERM, SIG_IGN)` left in place**: the session's SIGTERM dispatch source
@@ -1178,7 +1186,7 @@ Bugs encountered and fixed — avoid re-introducing these:
   every drawable stayed held, `nextDrawable()` blocked the main thread ~300-700ms, and the whole
   overlay froze on every launch. Completed animations kept with `fillMode = .forwards` are fine, as are
   holds in other windows. Keep every overlay animation changing for its whole duration (drive
-  holds with timers, as peek does). Only lone animations were tested: delayed starts that overlap
+  holds with timers, or frame by frame as the zoom lens does). Only lone animations were tested: delayed starts that overlap
   a changing animation (`SelectionOverlay`'s
   delayed fade inside the shake group) are unverified.
 
@@ -1208,6 +1216,53 @@ Bugs encountered and fixed — avoid re-introducing these:
   with the one `scale` pixels on, so Always counted an anti-aliased end (a pill read 81 wide), a
   shadow (a 200 × 120 card read 202 × 120) and a hairline as a whole point (80 × 32 read 81 × 33).
   A border is a line of one color no wider than a point, with a real edge behind it that settles.
+
+- **Drawing the crosshair's arms from the cursor**: distances are measured from the corner of the
+  cursor's pixel, and the cursor can be anywhere on that pixel. Arms drawn at cursor ± distance × zoom
+  ended up to a pixel off their edges: half a point at 1x, 2pt at 4x, changing as the cursor crossed
+  the pixel. Anchor them to `edges.origin` mapped to the window (section 6).
+
+- **The system's glass over pixels that must stay sharp**: `NSGlassEffectView` blurs whatever is under
+  it, in its regular and its clear style: as a magnifying lens it turned an enlarged button into a
+  smear. The lens's glass is our own shader (`LensRenderer`), which looks pixels up and never
+  averages them.
+
+- **Hiding the lens's marks with the crosshair, showing only the crosshair again**: `reveal()`,
+  which brings the crosshair in after the launch animation, didn't bring back the marks
+  `hideForDrag()` had hidden, so the lens opened empty until the first drag. Whatever hides or
+  shows the crosshair must treat its copy in the lens alike.
+
+- **Redrawing the lens's marks only where the crosshair is drawn**: over a hovered selection the
+  mouse-move handler returns before the crosshair, and the selections' outlines in the lens stayed
+  where the lens had been. Every path of a mouse move has to update what shows in the lens.
+
+- **Guessing whether a border counts from the size it gives**: Smart took the first mix of counted
+  and uncounted borders whose size landed on the 4pt grid. A bordered box then read its outer size,
+  its inner size or neither by its size modulo 4 (320 read 320, 322 read 320, 321 read 320 with one
+  border of two), a 10pt gap between two bordered buttons read 12, and Always added the neighbors'
+  borders to every gap. Whose border it is decides (section 6): on a page of 141 points with known
+  answers Smart agreed with that on 83, Always on 102. What went with Smart: a box whose inside is
+  on the grid with its border around it (82 × 34 for 80 × 32) reads its outer size; turn the switch
+  off for insides.
+
+- **Looking past a line's end for its turn**: the first version of `side(ofBorderAt:)` looked a few
+  points beyond the end of a border for its color turning one way, and took a neighbor for the turn
+  (a box a point lower, 8pt away). Read the turn at the line's own end: its last pixels, the next
+  row, or the line itself followed into its curve.
+
+- **Asking the color behind a border to settle**: a tight shadow's first pixel stands apart from
+  the next like a border does, so the scan only called a line a border when the color behind it
+  settled. Behind the border of a card that also has a shadow it never does: under Smart and Always
+  a 320 × 124 card read 318 × 123 (no border counted where the shadow follows it), and a gap
+  beside it read up to 4 points off, in every browser (Smart and Always were the modes then). 0.2.3 had those borders right (and counted
+  bare shadows as borders). A border is told from a shadow by being exactly one color for a point
+  with a break behind it, on three rows of pixels, or further along the line (section 6).
+
+- **Treating a 1px border's proof as a matter of one row**: the same border reads differently a
+  few points away, where the shadow behind it is lighter or darker (near a corner, or on the side
+  the shadow is offset from), so a card read 120 in its middle and 118 near its corners. Whether
+  a line is a border is a property of the line: follow it along its box before giving up, and
+  don't stop where a divider inside the card touches it (`BorderUnderShadowTests`).
 
 - **A snap that ignores Count 1px Borders**: the drag snap always took the outer box, so a field
   80 × 32 inside a 1px border read 80 × 32 hovered and 82 × 34 dragged under Smart. The snap applies
@@ -1349,29 +1404,37 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] Mouse move resets skip counts
 - [ ] Arrow keys glide the arm to the new edge; moving the mouse mid-glide puts the crosshair right
 - [ ] Drag-to-select snaps to edges (the outline visibly moves), minimum 4x4px enforced
-- [ ] Dragging around a bordered button shows the same W × H as hovering inside it (every mode)
+- [ ] Dragging around a bordered button shows the same W × H as hovering inside it (Count 1px Borders on and off)
 - [ ] `swift test --package-path Core` passes
 - [ ] Lines run through gradients and soft shadows and stop at the hard edge behind: a gradient
   button reads its full size, the gap between two shadowed cards reads card to card
 - [ ] A solid shape in a native (AppKit-drawn) window reads its full size on a MacBook's own display
-- [ ] Always: no green tick on a pill's rounded end or on a shadow; a hairline border adds half a point
+- [ ] No green tick on a pill's rounded end or on a shadow; a hairline border adds half a point
+- [ ] A card with a 1px border and a shadow (most cards on the web) reads its full size with Count
+  1px Borders on and its inside with it off, the same in its middle and near its corners; the gap
+  between two such cards reads card to card; a drag around one reads what a hover inside reads
 - [ ] Dragging around a shadowed card or a window snaps to it, not to its shadow
 - [ ] Hover selection shows pointing hand, click removes
-- [ ] Count 1px Borders preference works: Smart / Always / Never (values smart, include, none)
-- [ ] Z cycles 1x → 2x → 4x → 1x; pixel under cursor stays put
-- [ ] Z pressed before moving the mouse zooms around the cursor (not the bottom-left corner)
-- [ ] Z works by letter on AZERTY/QWERTZ layouts; holding Z does not keep cycling
-- [ ] Z during a peek, or a second arrow press during a peek, leaves no offset content or crosshair
-- [ ] Zoomed pixels are crisp (nearest-neighbor, not blurred)
-- [ ] W×H measurements stay correct at 2x and 4x
-- [ ] Drag-to-select and hover-to-remove work while zoomed
-- [ ] Arrow-key skip to an off-viewport edge peek-pans, holds, returns; the skip that runs
-  the line to the screen edge peeks at the screen edge
-- [ ] Mouse move during a peek cancels it cleanly
-- [ ] Zoomed drag: the view holds still while dragging, and the first move after release
-  doesn't jump the screen; moving to a screen edge still reaches the screenshot's edge
-- [ ] Z right after a zoomed drag zooms around the cursor, not where the drag began
-- [ ] Dragging during a peek starts the selection at the crosshair, and nothing pans mid-drag
+- [ ] Count 1px Borders on: a bordered box reads its outer size whatever the number (101 wide reads
+  101), green ticks at both ends, square and rounded corners alike; a gap between two bordered
+  boxes reads the gap, no ticks; a divider (a header's bottom line, a sidebar's edge, a table's
+  grid line) gets no tick
+- [ ] Count 1px Borders off: no ticks anywhere, a bordered box reads its inside
+- [ ] Scrolling (wheel and two fingers) and pinching zoom smoothly between 1x and 16x; Z steps
+  2x, 4x, 8x, 16x and back to 1x
+- [ ] The lens opens out of the cursor, grows with the zoom, and its ticks turn with it; it closes
+  back into the cursor
+- [ ] A zoom before moving the mouse opens the lens on the cursor (not the bottom-left corner)
+- [ ] Z works by letter on AZERTY/QWERTZ layouts; holding Z does not keep stepping
+- [ ] Pixels in the lens are crisp, with no blur anywhere, and the same colors as around it
+- [ ] W×H is the same at every zoom, and sits off the lens's lower right while it is open
+- [ ] In the lens the crosshair is on the middle of the measured pixel and its end marks sit
+  exactly on the enlarged edges, wherever the cursor is on that pixel
+- [ ] The grid shows one square per point, comes in between 4x and 8x, and fades toward the edge
+- [ ] Arrow keys still move the arms while zoomed, inside the lens and outside it
+- [ ] Drag-to-select and hover-to-remove work while zoomed; the lens follows the drag and shows the
+  selection's outline enlarged
+- [ ] Moving the mouse fast with the lens open stays smooth (CPU under 5%)
 - [ ] ESC exits silently
 
 ### Alignment Guides
@@ -1385,16 +1448,15 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] Hover placed line: red+dashed, "Remove" pill, pointing hand cursor
 - [ ] A click grows the guide out of the cursor (dynamic color included: no blink); clicking a hovered
   guide opens it at the click, both halves run off the screen
-- [ ] Z zooms; placed lines stay pinned to the same pixels at 2x and 4x
-- [ ] Hover threshold still feels like 5px while zoomed
+- [ ] Zooming opens the lens; every guide and the preview line show inside it on the same pixels
+- [ ] The position pill stays readable past the lens
 - [ ] ESC exits silently
 
 ### Shared
 - [ ] Multi-monitor: windows on all screens, cursor activates correct one
-- [ ] Zoom is per-screen; leaving a screen resets that window to 1x
-- [ ] Hint bar Z keycap flashes the current level on each press
-- [ ] With Show Hint Bar off, the fallback zoom pill appears instead
-- [ ] Overlay UI (crosshair, pills, guide lines, hint bar) does not scale with zoom
+- [ ] Zoom is per-screen; leaving a screen closes that window's lens
+- [ ] The zoom's level shows under the lens; the hint bar's Z keycap flashes it on each Z press
+- [ ] Nothing outside the lens scales or moves when zooming
 - [ ] Hint bar expanded → collapsed after 3s
 - [ ] Hint bar at bottom, shifts to top when cursor near bottom
 - [ ] Hint bar clears MacBook notch when at top
@@ -1455,7 +1517,7 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] Section footers line up with the section headers and the rows' titles
 - [ ] Switching tabs resizes the window to the tab (animated, top edge fixed; instant with Reduce
   Motion), no tab clipped; opens at the right height with no jump
-- [ ] Changing Show Hint Bar/corrections in Settings takes effect on next session; Show Hint Bar is on
+- [ ] Changing Show Hint Bar or Count 1px Borders in Settings takes effect on next session; Show Hint Bar is on
   by default, and a Hide Hint Bar choice from an older version carries over (inverted)
 - [ ] Remember Color and Direction off: every Guides session starts dynamic + vertical
 - [ ] Remember on: Guides start with the last session's color and direction on every screen (preview
@@ -1469,7 +1531,9 @@ Bugs encountered and fixed — avoid re-introducing these:
   auto-update toggle are disabled and the toggles' footer links to GitHub Releases
 - [ ] Each tab opens with its icon, name and description; the icon (the app's in General) switches to
   its dark variant in dark mode
-- [ ] Count 1px Borders' explanation follows the selected mode; the footer's "green" matches the
+- [ ] Count 1px Borders is a switch, on by default; a Never from an older version shows as off,
+  Smart and Always as on
+- [ ] Count 1px Borders' explanation follows the switch; the footer's "green" matches the
   overlay's green tick
 - [ ] Shortcut recorders in the Measure and Alignment tabs accept key combinations
 - [ ] Assigned hotkey fires from any external app (Figma, Finder, etc.)

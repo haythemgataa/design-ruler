@@ -168,8 +168,8 @@ package final class HintBarView: NSView {
 
     // MARK: - Public API: zoom flash
 
-    package func flashZoomLevel(_ level: ZoomLevel) {
-        state.flashZoomLevel(level)
+    package func flashZoom(_ zoom: CGFloat) {
+        state.flashZoom(zoom)
     }
 
     // MARK: - Public API: mode setting

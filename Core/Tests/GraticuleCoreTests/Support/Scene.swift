@@ -51,8 +51,10 @@ struct Box {
     }
 }
 
-/// Count 1px Borders, as the Measure tab names its three modes.
-enum Borders: String, CaseIterable { case never, always, smart }
+/// Count 1px Borders, the Measure tab's switch. On, a box measures with its own 1px border: the
+/// border counts from inside the box, a neighbor's doesn't from outside, a divider counts on
+/// neither side. Off, no border counts.
+enum Borders: String, CaseIterable { case off, on }
 
 struct Reading: Equatable, CustomStringConvertible {
     var w: Int, h: Int
@@ -84,14 +86,14 @@ struct Probe {
         return copy
     }
 
-    /// The same reading in every mode.
+    /// The same reading with borders counted or not.
     init(_ name: String, _ topic: Topic, at x: CGFloat, _ y: CGFloat, _ w: Int, _ h: Int) {
-        self.init(name, topic, at: x, y, never: Reading(w, h), always: Reading(w, h), smart: Reading(w, h))
+        self.init(name, topic, at: x, y, off: Reading(w, h), on: Reading(w, h))
     }
 
-    init(_ name: String, _ topic: Topic, at x: CGFloat, _ y: CGFloat, never: Reading, always: Reading, smart: Reading) {
+    init(_ name: String, _ topic: Topic, at x: CGFloat, _ y: CGFloat, off: Reading, on: Reading) {
         (self.name, self.topic, at) = (name, topic, CGPoint(x: x, y: y))
-        expect = [.never: never, .always: always, .smart: smart]
+        expect = [.off: off, .on: on]
     }
 }
 
@@ -102,15 +104,13 @@ struct Drag {
     var rect: CGRect
     var expect: [Borders: Reading]
 
-    init(_ name: String, _ topic: Topic, around target: CGRect, margin: CGFloat = 10,
-         never: Reading, always: Reading, smart: Reading) {
+    init(_ name: String, _ topic: Topic, around target: CGRect, margin: CGFloat = 10, off: Reading, on: Reading) {
         (self.name, self.topic, rect) = (name, topic, target.insetBy(dx: -margin, dy: -margin))
-        expect = [.never: never, .always: always, .smart: smart]
+        expect = [.off: off, .on: on]
     }
 
     init(_ name: String, _ topic: Topic, around target: CGRect, margin: CGFloat = 10, _ w: Int, _ h: Int) {
-        self.init(name, topic, around: target, margin: margin,
-                  never: Reading(w, h), always: Reading(w, h), smart: Reading(w, h))
+        self.init(name, topic, around: target, margin: margin, off: Reading(w, h), on: Reading(w, h))
     }
 }
 
@@ -121,6 +121,7 @@ struct Scene {
     var boxes: [Box]
     var probes: [Probe]
     var drags: [Drag] = []
+    var needs: [Needs] = []     // what every case in it needs from the image
 
     // MARK: - Drawn in code
 

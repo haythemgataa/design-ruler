@@ -1,16 +1,11 @@
 import AppKit
 
-package enum CorrectionMode: String {
-    case smart = "smart"
-    case include = "include"
-    case none = "none"
-}
-
 package final class EdgeDetector {
     private var colorMap: ColorMap?
     package private(set) var skipCounts = (left: 0, right: 0, top: 0, bottom: 0)
     private var lastCursorPosition: CGPoint?
-    package var correctionMode: CorrectionMode = .smart
+    /// Count 1px Borders: a box measures with its own border. Off, no border counts.
+    package var countsBorders = true
 
     package init() {}
 
@@ -32,82 +27,15 @@ package final class EdgeDetector {
         return currentEdges(at: point)
     }
 
-    /// Scan the capture at point (CG coords) with current skip counts. One scan serves every mode:
-    /// it finds each edge and the 1px border behind it, and the mode decides whether that counts.
+    /// Scan the capture at point (CG coords) with current skip counts. The scan finds each edge
+    /// and the 1px border behind it; whether a border counts is up to whose it is.
     private func currentEdges(at point: CGPoint) -> DirectionalEdges? {
         guard let map = colorMap else { return nil }
-        let scan = map.scan(from: point,
-                            skipLeft: skipCounts.left, skipRight: skipCounts.right,
-                            skipTop: skipCounts.top, skipBottom: skipCounts.bottom)
-        switch correctionMode {
-        case .include: return scan.edges(countingBorders: true)
-        case .none: return scan.edges(countingBorders: false)
-        case .smart: return smartEdges(scan, in: map.screenFrame)
-        }
-    }
-
-    /// Smart mode: try all 4 per-edge combinations per axis,
-    /// pick the combo whose displayed dimension lands on the 4px grid.
-    private func smartEdges(_ scan: ColorMap.Scan, in sf: CGRect) -> DirectionalEdges {
-        let absorbed = scan.edges(countingBorders: true)
-        let normal = scan.edges(countingBorders: false)
-        let point = scan.cursor
-
-        // Cursor-to-screen-boundary distances (used when an edge is nil)
-        let fbLeft = point.x - sf.origin.x
-        let fbRight = sf.origin.x + sf.width - point.x
-        let fbTop = point.y - sf.origin.y
-        let fbBottom = sf.origin.y + sf.height - point.y
-
-        let (finalLeft, finalRight) = bestCombo(
-            absA: absorbed.left, absB: absorbed.right,
-            normA: normal.left, normB: normal.right,
-            fallbackA: fbLeft, fallbackB: fbRight
-        )
-        let (finalTop, finalBottom) = bestCombo(
-            absA: absorbed.top, absB: absorbed.bottom,
-            normA: normal.top, normB: normal.bottom,
-            fallbackA: fbTop, fallbackB: fbBottom
-        )
-
-        return DirectionalEdges(cursorPosition: point,
-                                left: finalLeft, right: finalRight,
-                                top: finalTop, bottom: finalBottom)
-    }
-
-    /// Try all 4 combinations of absorbed/normal for an opposing edge pair.
-    /// Computes the full displayed dimension (using fallback for nil edges)
-    /// and picks the first combo that lands on the 4px grid.
-    /// Prefers more absorption when multiple combos fit.
-    private func bestCombo(
-        absA: EdgeHit?, absB: EdgeHit?,
-        normA: EdgeHit?, normB: EdgeHit?,
-        fallbackA: CGFloat, fallbackB: CGFloat
-    ) -> (EdgeHit?, EdgeHit?) {
-        // 4 combinations ordered by absorption preference (most → least)
-        let options: [(EdgeHit?, EdgeHit?)] = [
-            (absA, absB),   // both absorbed
-            (absA, normB),  // A absorbed, B normal
-            (normA, absB),  // A normal, B absorbed
-            (normA, normB), // both normal
-        ]
-
-        let dims = options.map { pair -> Int in
-            let dA = pair.0?.distance ?? fallbackA
-            let dB = pair.1?.distance ?? fallbackB
-            return Int(dA + dB)
-        }
-
-        // If all same, no border was absorbed — use absorbed (default)
-        if dims[0] == dims[3] { return (absA, absB) }
-
-        // Pick first combo (most absorption) whose dimension lands on 4px grid
-        for i in 0..<4 {
-            if dims[i] % 4 == 0 { return options[i] }
-        }
-
-        // No combo fits grid — default to absorbed
-        return (absA, absB)
+        return map.scan(from: point,
+                        skipLeft: skipCounts.left, skipRight: skipCounts.right,
+                        skipTop: skipCounts.top, skipBottom: skipCounts.bottom,
+                        findingSides: countsBorders)
+            .edges(countingOwnBorders: countsBorders)
     }
 
     package enum Direction { case left, right, top, bottom }
@@ -147,10 +75,11 @@ package final class EdgeDetector {
         return CoordinateConverter.cgRectToAppKit(snapped).offsetBy(dx: -screenBounds.origin.x, dy: -screenBounds.origin.y)
     }
 
-    /// The same, with the rect in the capture's own coordinates (CG, top-left origin). The mode
-    /// applies here as it does to a hover, so a drag around a box reads what hovering in it reads.
+    /// The same, with the rect in the capture's own coordinates (CG, top-left origin). A drag is
+    /// around its object, so the object's border is its own: a drag around a box reads what
+    /// hovering in it reads.
     package func snap(_ rect: CGRect) -> CGRect? {
-        colorMap?.snap(rect, borders: correctionMode)
+        colorMap?.snap(rect, countingBorder: countsBorders)
     }
 
     /// Shift+Arrow: bring edge back closer. Returns updated edges, or nil when it's already the

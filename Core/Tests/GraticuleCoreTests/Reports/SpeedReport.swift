@@ -32,11 +32,11 @@ final class SpeedReport: XCTestCase {
                 CGPoint(x: CGFloat.random(in: 0..<1728, using: &generator), y: CGFloat.random(in: 0..<1117, using: &generator))
             }
             var line = "\(tag): take in a 3456×2234 capture \(takeIn.map { String(format: "%.0f", $0) }.joined(separator: " ")) ms;"
-            for mode in [CorrectionMode.none, .smart] {
-                detector.correctionMode = mode
+            for counting in [false, true] {
+                detector.countsBorders = counting
                 let start = CFAbsoluteTimeGetCurrent()
                 for point in points { _ = detector.moved(to: point) }
-                line += String(format: " one move (%@) %.1f µs", mode.rawValue, (CFAbsoluteTimeGetCurrent() - start) * 1_000_000 / Double(points.count))
+                line += String(format: " one move (borders %@) %.1f µs", counting ? "on" : "off", (CFAbsoluteTimeGetCurrent() - start) * 1_000_000 / Double(points.count))
             }
             print(line)
         }

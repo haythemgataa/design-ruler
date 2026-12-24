@@ -1,7 +1,7 @@
 import XCTest
 import GraticuleCore
 
-/// Every hover and drag of every test scene, under the three Count 1px Borders modes, on images
+/// Every hover and drag of every test scene, with Count 1px Borders on and off, on images
 /// made four ways: drawn in code, dithered in code, and captured from a real screen twice.
 final class SceneReadingsTests: XCTestCase {
     /// Checks one image of a scene. `dithered`: its flat colors carry a wide-gamut capture's
@@ -9,6 +9,8 @@ final class SceneReadingsTests: XCTestCase {
     /// every half point up to that far around it, where the reading has to stay the same.
     private func check(_ scene: Scene, _ image: CGImage, scale: Int = 2, source: String, dithered: Bool = false,
                        spread: CGFloat = 0, file: StaticString = #filePath, line: UInt = #line) {
+        if scene.needs.contains(.cleanPixels) && dithered { return }
+        if scene.needs.contains(.retina) && scale < 2 { return }
         let offsets = stride(from: -spread, through: spread, by: 0.5).map { CGFloat($0) }
         for mode in Borders.allCases {
             let shot = Screenshot(image, scale: scale, borders: mode)
