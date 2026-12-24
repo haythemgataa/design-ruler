@@ -51,6 +51,9 @@ package final class ColorMap {
         static let antialiasContrast: Float = 8
         /// How far past a break to look for the larger one a ramp is heading for.
         static let rampReach = 8
+        /// Pixels after a break that stay within `borderSame` of it are a line, not a ramp, if the
+        /// break was more than this many times what they moved.
+        static let lineBreak: Int32 = 4
         /// Points around a found text box that belong to it: its anti-aliasing, a box drawn tight.
         static let textMargin: CGFloat = 1.5
         /// Text sits on one color if the pixels around it are all within this of each other.
@@ -401,17 +404,32 @@ package final class ColorMap {
     /// moving the same way, up to a change at least twice as large within `rampReach` pixels.
     /// A soft shadow steepens toward the object that casts it, so the trend breaks a pixel or
     /// two early; the edge is the object. An edge with a flat area after it never qualifies.
+    ///
+    /// Nor does a line of one color on the way to more of the same: a 1px border whose color lies
+    /// between the colors on its two sides. The capture's dither, or a rounded corner's
+    /// anti-aliasing, puts its second pixel a level or two further the same way now and then,
+    /// with the far side as the larger change. Such pixels stay within a line's spread of the
+    /// break, which was several times what they moved, and the color then goes on the same way.
+    /// Where it turns back (a card is lighter than its shadow) the ramp does run on: beside a
+    /// rounded corner, anti-aliasing holds a shadow's last pixel back in just that way.
     private func rampRunsOn(from edge: Int, on line: Line) -> Bool {
-        let first = line.color(edge) &- line.color(edge - 1)
+        let broke = line.color(edge)
+        let first = broke &- line.color(edge - 1)
         var channel = 0
         for c in 1..<3 where abs(first[c]) > abs(first[channel]) { channel = c }
         let direction: Int32 = first[channel] > 0 ? 1 : -1
         let larger = max(2 * abs(first[channel]), Int32(Tune.antialiasContrast))
-        var previous = line.color(edge)
+        var previous = broke
         var j = edge + 1
         while j <= min(edge + Tune.rampReach, line.reach) {
             let pixel = line.color(j)
-            if Self.change(pixel, previous) >= larger { return true }
+            if Self.change(pixel, previous) >= larger {
+                let moved = (previous[channel] - broke[channel]) * direction
+                let isLine = j > edge + 1 && Self.change(previous, broke) <= Tune.borderSame
+                    && abs(first[channel]) > Tune.lineBreak * moved
+                    && (pixel[channel] - previous[channel]) * direction > 0
+                return !isLine
+            }
             if (pixel[channel] - previous[channel]) * direction < 1 { return false }
             previous = pixel
             j += 1

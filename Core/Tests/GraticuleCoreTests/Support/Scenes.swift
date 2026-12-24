@@ -25,7 +25,7 @@ private let inkLight = RGB(229, 231, 235)
 // (the T key), or the text sits on a gradient.
 
 extension Scene {
-    static let all: [Scene] = [cards, borders, gradients, shadows, raised, text]
+    static let all: [Scene] = [cards, borders, contrast, gradients, shadows, raised, text]
 
     /// Flat colors only: cards and solid buttons on a light and a dark page.
     static let cards = Scene(
@@ -107,6 +107,44 @@ extension Scene {
             Drag("around both toolbar buttons", .border, around: CGRect(x: 36, y: 108, width: 168, height: 32), margin: 6,
                  off: Reading(166, 30), on: Reading(168, 32)),
         ]
+    )
+
+    /// Cards on a page of the opposite tone. Their 1px border has a color between the card's and
+    /// the page's, so across it the color only moves one way: card, border, page.
+    static let contrast = Scene(
+        name: "contrast",
+        size: CGSize(width: 720, height: 200),
+        background: [Box(0, 0, 360, 200, .solid(pageLight)), Box(360, 0, 360, 200, .solid(pageDark))],
+        boxes: [
+            Box(24, 24, 208, 80, .solid(cardDark), border: (1, edgeDark)),                     // inside: 206 × 78
+            Box(272, 24, 64, 80, .solid(cardDark), border: (1, edgeDark)),                     // 40 right of the first
+            Box(24, 128, 120, 40, .solid(blue), border: (1, RGB(130, 170, 242)), radius: 8),   // a lighter ring
+            Box(384, 24, 208, 80, .solid(.white), border: (1, edgeLight)),
+            Box(632, 24, 64, 80, .solid(.white), border: (1, edgeLight)),
+            Box(384, 128, 120, 40, .solid(blue), border: (1, RGB(48, 92, 178)), radius: 8),    // a darker ring
+        ],
+        probes: [
+            Probe("dark card on a light page", .border, at: 128, 64,
+                  off: Reading(206, 78), on: Reading(208, 80)),
+            Probe("gap between two dark cards on a light page", .border, at: 252, 64,
+                  off: Reading(40, 200), on: Reading(40, 200)),
+            Probe("blue button with a lighter border, on a light page", .border, at: 84, 148,
+                  off: Reading(118, 38), on: Reading(120, 40)),
+            Probe("white card on a dark page", .border, at: 488, 64,
+                  off: Reading(206, 78), on: Reading(208, 80)),
+            Probe("gap between two white cards on a dark page", .border, at: 612, 64,
+                  off: Reading(40, 200), on: Reading(40, 200)),
+            Probe("blue button with a darker border, on a dark page", .border, at: 444, 148,
+                  off: Reading(118, 38), on: Reading(120, 40)),
+        ],
+        drags: [
+            Drag("around the dark card on a light page", .border, around: CGRect(x: 24, y: 24, width: 208, height: 80),
+                 off: Reading(206, 78), on: Reading(208, 80)),
+            Drag("around the white card on a dark page", .border, around: CGRect(x: 384, y: 24, width: 208, height: 80),
+                 off: Reading(206, 78), on: Reading(208, 80)),
+        ],
+        // One pixel between two colors is anti-aliasing, so such a border takes two pixels a point
+        needs: [.retina]
     )
 
     /// Gradient fills. Every box here has hard edges except the one that fades into the page.

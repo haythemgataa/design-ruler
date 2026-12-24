@@ -8,7 +8,7 @@
 
   **Pixel-perfect measurement and alignment for macOS.**
 
-  Graticule gives you two fullscreen overlay tools for inspecting UI: one for measuring pixel distances with automatic edge detection, and one for placing alignment guides anywhere on screen. Zoom to 4x to work pixel by pixel. Works across all monitors.
+  Graticule gives you two fullscreen overlay tools for inspecting UI: one for measuring pixel distances with automatic edge detection, and one for placing alignment guides anywhere on screen. A zoom lens up to 16x lets you work pixel by pixel. Works across all monitors.
 
   <a href="https://github.com/haythemgataa/graticule/releases"><img src="https://img.shields.io/github/v/release/haythemgataa/graticule?include_prereleases&label=download" alt="Download"></a>
   <img src="https://img.shields.io/badge/macOS-26%2B-lightgrey" alt="macOS 26+">
@@ -51,7 +51,7 @@ Freeze your screen and measure pixel distances between any two edges — instant
 - **Drag to select a region** — snaps to detected edges, shakes if too small
 - **Hover a selection** and click to remove it
 - **Count 1px borders** — a box measures with its own 1px border; its neighbors' borders and dividers stay out, so a gap reads the gap. A green tick marks an edge where a border was counted. Switch it off to measure insides
-- **Zoom-aware** — edge detection, crosshair, and selections stay accurate at 2x and 4x; arrow-key skipping peek-pans to reveal edges outside the zoomed viewport
+- **Zoom lens** — shows the crosshair and selections over the enlarged pixels and follows a drag, with W × H beside it. Past 4x, a grid shows one square per point
 
 ### <img src="docs/icons/alignment-guides.svg" width="22" valign="middle" alt=""> Alignment Guides
 
@@ -69,7 +69,7 @@ Place horizontal and vertical guide lines anywhere on screen to check element al
 - **Hover a placed line** to enter remove mode — it turns red and dashed with a "Remove" pill
 - **Click a hovered line** to remove it
 - **Position pill** on the line you're placing shows its exact X or Y coordinate
-- **Zoom-aware** — guide lines are stored in capture space, so they stay pinned to the same pixels at 2x and 4x
+- **Zoom lens** — every guide and the line you're placing show inside it, and the position pill moves clear of it
 
 ---
 
@@ -77,16 +77,14 @@ Place horizontal and vertical guide lines anywhere on screen to check element al
 
 ### Zoom
 
-Press **Z** in either command to magnify the frozen screenshot. Available in both Measure and Alignment Guides.
+Scroll, pinch or press **Z** in either command to open a lens: a glass circle on the cursor that enlarges the pixels under it.
 
-- **Cycles 1x → 2x → 4x → 1x** on each press, animating over 0.25s
-- **Anchored on the cursor** — the pixel under your cursor stays put as the zoom level changes
-- **Crisp pixels** — nearest-neighbor magnification, so individual pixels stay sharp instead of blurring
-- **Pans as you move** — the view follows the cursor 1:1 while zoomed, clamped to the screenshot bounds
-- **Overlay UI stays screen-sized** — the crosshair, pills, guide lines, and hint bar don't scale with the content
-- **Zoom level feedback** — the hint bar's Z keycap flashes the current level; a pill shows it instead when the hint bar is hidden
-- **Per-screen** — each monitor's overlay has its own zoom state, and moving to another screen resets the one you left
-- **Resets on exit** — ESC returns everything to 1x
+- **1x to 16x** — scrolling and pinching zoom smoothly; Z steps 2x, 4x, 8x, 16x and back to 1x
+- **Only the lens zooms** — the rest of the screen doesn't scale or move
+- **Crisp pixels** — never blurred; the middle of the lens is exact, and only its edge curves like glass
+- **Zoom level** — shown under the lens; the hint bar's Z keycap also flashes it when you press Z
+- **Per-screen** — each monitor has its own lens, and moving to another screen closes the one you left
+- **Resets on exit** — ESC closes the lens
 
 ### Overlay Behavior
 
@@ -143,7 +141,7 @@ Signed releases update themselves with [Sparkle](https://sparkle-project.org), a
 | Mouse move | Reset all skip counts |
 | Drag | Select a region (snaps to edges) |
 | T | Text counts, or lines pass through it |
-| Z | Cycle zoom (1x → 2x → 4x → 1x) |
+| Z | Step the zoom (2x → 4x → 8x → 16x → 1x) |
 | ESC | Exit |
 
 ### <img src="docs/icons/alignment-guides.svg" width="18" valign="middle" alt=""> Alignment Guides
@@ -154,7 +152,7 @@ Signed releases update themselves with [Sparkle](https://sparkle-project.org), a
 | Spacebar | Cycle color preset |
 | Click | Place guide line |
 | Click (on hovered line) | Remove guide line |
-| Z | Cycle zoom (1x → 2x → 4x → 1x) |
+| Z | Step the zoom (2x → 4x → 8x → 16x → 1x) |
 | ESC | Exit |
 
 ---

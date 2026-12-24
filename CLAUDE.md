@@ -295,7 +295,11 @@ the hard edge behind them. The scan reads the area it is in one of two ways:
 Two refinements place the edge:
 - **A ramp that runs on**: if every pixel after a break keeps moving the same way, up to a change at
   least twice as large within 8 pixels, the break is a ramp getting steeper (a tight shadow against
-  its card) and the scan follows it to the larger change.
+  its card) and the scan follows it to the larger change. Not if what follows the break is a line
+  of one color on the way to more of the same: its pixels stay within 2 levels of the break, the
+  break was more than 4 times what they moved, and the larger change goes the same way. That is a
+  1px border whose color lies between the colors on its two sides, its second pixel a level off
+  (the capture's dither, a rounded corner's anti-aliasing), and the edge is where it begins.
 - **Anti-aliasing**: one pixel in between two sides belongs to the side it is closer to, so a pill is
   as wide from inside as the gap beside it is short.
 
@@ -461,7 +465,7 @@ middle of that pixel and steps from pixel to pixel; at 1x it stays on the cursor
 
 ### Tests
 `swift test --package-path Core` (CI runs it). `Tests/GraticuleCoreTests/Support/Scenes.swift`
-describes six scenes (flat cards, borders, gradients, shadows, bordered cards with shadows, text) with the reading every hover and drag
+describes seven scenes (flat cards, borders, cards on a page of the opposite tone, gradients, shadows, bordered cards with shadows, text) with the reading every hover and drag
 should give with Count 1px Borders on and off. Each scene is read drawn in code at 2x and 1x, dithered in code, and from
 two captures of a MacBook Pro's display (`Fixtures/`: the scene in a web view, and drawn by an AppKit
 view, which that display's capture dithers), at a spread of cursor positions around each case.
@@ -476,7 +480,8 @@ view, which that display's capture dithers), at a spread of cursor positions aro
 - `TextFinderTests` runs Vision on the text scene and on six other scripts. Skipped where `CI` is
   set. The first run on a Mac, or after a macOS update, takes a minute while the models are prepared.
 - A scene or a case says what it needs from the image (`needs`: two pixels a point, undithered
-  pixels) and is left out where the image doesn't have it. `raised` (borders under shadows) needs both.
+  pixels) and is left out where the image doesn't have it. `raised` (borders under shadows) needs both,
+  `contrast` (borders whose color lies between the card's and the page's) two pixels a point.
 - Real pages differ from the scenes in ways that matter: the border-under-a-shadow rules came from
   reading twelve common shadow recipes (Tailwind, Bootstrap) in a web view against the sizes the
   DOM gives. Check a rule about borders or shadows that way too, on both a P3 and an sRGB display:
@@ -1388,6 +1393,18 @@ Bugs encountered and fixed — avoid re-introducing these:
   where its neighbors are 1.2 apart), and with dither on top one pixel lands just past 3.5 levels off
   the trend. A miss under 5.5 has to last a second pixel; real edges do.
 
+- **Taking a tilted border for a ramp that runs on**: a 1px border whose color lies between its
+  box's and the page's (a dark card with a lighter border on a light page: 43, 61, 237) breaks the
+  trend at its first pixel. Where the capture's dither puts its second pixel a level higher (one
+  row in five), or a rounded corner's anti-aliasing does, the two looked like a ramp still rising
+  toward the page and the scan ran over the border: the box read a point too large on that side
+  with Count 1px Borders off (326 read 327). A small rise after a large break isn't enough to tell
+  a line from a ramp: beside a rounded corner, anti-aliasing holds a shadow's last pixel back the
+  same way (a step of 11, a step of 1, then the card; seen in a web view under tight shadows and
+  Tailwind's default one). What tells the border is that the color goes on the same way past it,
+  where a card turns back from its shadow (`ColorMap.rampRunsOn`, the `contrast` scene,
+  `BorderBetweenTests`).
+
 - **Test dither added to rounded colors**: ±1 on top of 8-bit pixels puts a gradient's pixels 3
   levels apart at its rounding steps, more than any capture does, and fails tests for no reason.
   Dither the exact color: `Scene.image(scale:dither:)` draws at 16 bits first, then rounds with a
@@ -1566,6 +1583,8 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] Lines run through gradients and soft shadows and stop at the hard edge behind: a gradient
   button reads its full size, the gap between two shadowed cards reads card to card
 - [ ] A solid shape in a native (AppKit-drawn) window reads its full size on a MacBook's own display
+- [ ] A dark box with a 1px lighter border on a light background (and a light one on dark) in such
+  a window reads its inside with Count 1px Borders off, the same on every row
 - [ ] No green tick on a pill's rounded end or on a shadow; a hairline border adds half a point
 - [ ] A card with a 1px border and a shadow (most cards on the web) reads its full size with Count
   1px Borders on and its inside with it off, the same in its middle and near its corners; the gap
