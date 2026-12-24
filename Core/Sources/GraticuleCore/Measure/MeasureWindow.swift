@@ -12,9 +12,20 @@ package final class MeasureWindow: OverlayWindow {
     private var isHoveringSelection = false
     /// What the crosshair last showed, to redraw it as the zoom lens opens and grows.
     private var shownEdges: DirectionalEdges?
+    /// The cursor is on this screen: the crosshair is this window's to draw.
+    private var isActive = false
+    /// Over the screenshot, under the crosshair: a rectangle on each piece of text that lines pass
+    /// through, in the color the text sits on and half transparent. The text looks faded, and no
+    /// pixel of the screenshot is touched (the zoom lens shows it as it is).
+    private let textFade = CALayer()
+    /// Each area's rectangle, by where the area is (`ColorMap.TextArea.place`).
+    private var fadeLayers: [SIMD4<Int32>: CALayer] = [:]
+    private weak var barrel: BarrelLaunch?
 
     // Typed callback for multi-monitor activation
     package var onActivate: ((MeasureWindow) -> Void)?
+    /// T was pressed: the coordinator switches Lines Pass Through Text on every screen.
+    package var onToggleText: (() -> Void)?
 
     /// Create a fullscreen measure window for the given screen
     package static func create(for screen: NSScreen, edgeDetector: EdgeDetector, hideHintBar: Bool, screenshot: CGImage? = nil) -> MeasureWindow {
@@ -43,6 +54,11 @@ package final class MeasureWindow: OverlayWindow {
         bgView.wantsLayer = true
         bgView.layer!.addSublayer(contentLayer!)
         contentLayer?.contentsScale = backingScaleFactor
+        textFade.frame = CGRect(origin: .zero, size: size)
+        // Its rectangles never overlap, so each can fade by itself: no offscreen the size of the screen
+        textFade.allowsGroupOpacity = false
+        textFade.opacity = edgeDetector.passesThroughText ? 1 : 0
+        bgView.layer!.addSublayer(textFade)
         containerView.addSubview(bgView)
 
         let cv = CrosshairView(frame: NSRect(origin: .zero, size: size))
@@ -101,6 +117,85 @@ package final class MeasureWindow: OverlayWindow {
         selectionManager.updateLens(lens)
     }
 
+    // MARK: - Text
+
+    /// Text found in this screen's capture, as boxes in its pixels. Lines pass through it from
+    /// here on (where it sits on one color), it fades, and the reading under the cursor is taken again.
+    package func addText(_ boxes: [CGRect]) {
+        edgeDetector.addText(boxes)
+        showTextAreas()
+        rereadAtCursor()
+    }
+
+    /// Lines Pass Through Text was switched: the text fades or comes back, and the reading changes.
+    package func textPassingChanged() {
+        let opacity: Float = edgeDetector.passesThroughText ? 1 : 0
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            CATransaction.instant { textFade.opacity = opacity }
+        } else {
+            CATransaction.animated(duration: DesignTokens.Animation.standard) { textFade.opacity = opacity }
+        }
+        rereadAtCursor()
+    }
+
+    /// A rectangle for every area the detector kept. One that is already there stays, fading in
+    /// or faded as it is: more text found elsewhere changes at most its color, by a level.
+    private func showTextAreas() {
+        let areas = edgeDetector.textAreas
+        let current = Set(areas.map(\.place))
+        let gone = fadeLayers.filter { !current.contains($0.key) }
+        let goneRects = gone.values.map(\.frame)
+        let scale = backingScaleFactor
+        let fades = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        CATransaction.instant {
+            for area in areas {
+                // In the capture's own color space, or it wouldn't match the pixels around the text
+                let color = edgeDetector.color(of: area, alpha: 0.5)
+                if let layer = fadeLayers[area.place] {
+                    layer.backgroundColor = color
+                    continue
+                }
+                let rect = area.rect
+                let layer = CALayer()
+                layer.frame = CGRect(x: rect.minX / scale, y: screenBounds.height - rect.maxY / scale,
+                                     width: rect.width / scale, height: rect.height / scale)
+                layer.backgroundColor = color
+                textFade.addSublayer(layer)
+                fadeLayers[area.place] = layer
+                // New text fades in. An area that takes over from one that went (the same text,
+                // cut up another way once its neighbors are known) is there at once
+                if fades, !goneRects.contains(where: { $0.intersects(layer.frame) }) {
+                    let fade = CABasicAnimation(keyPath: "opacity")
+                    fade.fromValue = 0
+                    fade.duration = DesignTokens.Animation.standard
+                    fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    layer.add(fade, forKey: "fade")
+                }
+            }
+            for (place, layer) in gone {
+                layer.removeFromSuperlayer()
+                fadeLayers[place] = nil
+            }
+        }
+    }
+
+    /// Take the reading again where the cursor is: what a line stops at has changed under it.
+    /// The arms glide to their new edges, and a launch animation still on its way lands on them.
+    private func rereadAtCursor() {
+        guard isActive, !isDragging, !isHoveringSelection, let edges = edgeDetector.reread() else { return }
+        let cursor = crosshairView.cursorPosition
+        showCrosshair(edges, at: cursor, glides: true)
+        barrel?.retarget(reach(of: edges, from: cursor))
+    }
+
+    /// How far the crosshair's arms run from `cursor`: to their edges, or to the screen's.
+    private func reach(of edges: DirectionalEdges, from cursor: NSPoint) -> BarrelLaunch.Reach {
+        BarrelLaunch.Reach(
+            left: edges.left?.distance ?? cursor.x, right: edges.right?.distance ?? screenBounds.width - cursor.x,
+            top: edges.top?.distance ?? screenBounds.height - cursor.y, bottom: edges.bottom?.distance ?? cursor.y
+        )
+    }
+
     // MARK: - Overridable Hooks
 
     override package func handleActivation() {
@@ -117,6 +212,7 @@ package final class MeasureWindow: OverlayWindow {
     }
 
     override package func showInitialState() {
+        isActive = true
         CursorManager.shared.hide()
         // Seed lastCursorPosition so a zoom before the first mouse move opens the lens on the
         // cursor instead of at (0,0), the bottom-left corner.
@@ -128,12 +224,13 @@ package final class MeasureWindow: OverlayWindow {
         crosshairView.hideForDrag()
         guard let edges = edgeDetector.onMouseMoved(at: screenPoint(from: cursor)), let layer = crosshairView.layer else { return }
         showCrosshair(edges, at: cursor)
-        let launch = BarrelLaunch(cursor: cursor, scale: backingScaleFactor, reach: .init(
-            left: edges.left?.distance ?? cursor.x, right: edges.right?.distance ?? screenBounds.width - cursor.x,
-            top: edges.top?.distance ?? screenBounds.height - cursor.y, bottom: edges.bottom?.distance ?? cursor.y
-        ))
+        let launch = BarrelLaunch(cursor: cursor, scale: backingScaleFactor, reach: reach(of: edges, from: cursor))
         launch.onReveal = { [weak self] in self?.crosshairView.reveal(over: $0) }
-        if !startLaunch(launch, in: layer) { crosshairView.reveal(over: 0) }
+        if startLaunch(launch, in: layer) {
+            barrel = launch
+        } else {
+            crosshairView.reveal(over: 0)
+        }
     }
 
     override package func handleMouseMoved(to windowPoint: NSPoint) {
@@ -165,6 +262,18 @@ package final class MeasureWindow: OverlayWindow {
     override package func handleKeyDown(with event: NSEvent) {
         let shift = event.modifierFlags.contains(.shift)
         let hintVisible = hintBarView.superview != nil
+        // T by the letter it types, like Z: lines pass through text, or stop at it
+        if OverlayWindow.types(event, "t", ansiKeyCode: 17) {
+            guard !event.isARepeat else { return }
+            if hintVisible {
+                hintBarView.pressKey(.text)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                    self?.hintBarView.releaseKey(.text)
+                }
+            }
+            onToggleText?()
+            return
+        }
         switch Int(event.keyCode) {
         case 123: // Left arrow
             if !event.isARepeat && hintVisible { hintBarView.pressKey(.left) }
@@ -196,6 +305,7 @@ package final class MeasureWindow: OverlayWindow {
     }
 
     override package func deactivate() {
+        isActive = false
         finishLaunch()
         crosshairView.hideForDrag()
         if isHoveringSelection {
@@ -216,6 +326,7 @@ package final class MeasureWindow: OverlayWindow {
         if firstMoveAlreadyReceived && !hasReceivedFirstMove {
             markFirstMoveReceived()
         }
+        isActive = true
         crosshairView.showAfterDrag()
 
         initCursorPosition()

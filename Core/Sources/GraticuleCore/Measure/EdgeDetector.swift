@@ -6,12 +6,45 @@ package final class EdgeDetector {
     private var lastCursorPosition: CGPoint?
     /// Count 1px Borders: a box measures with its own border. Off, no border counts.
     package var countsBorders = true
+    /// Lines Pass Through Text: a line runs through text to the edge of what the text sits in.
+    /// Off, text stops it like anything else. A drag snaps to text either way. Changing it
+    /// starts the arrow presses over: they counted edges of the other kind.
+    package var passesThroughText = true {
+        didSet { if passesThroughText != oldValue { skipCounts = (0, 0, 0, 0) } }
+    }
+    /// Every box of text handed over so far, in the capture's pixels.
+    private var text: [CGRect] = []
 
     package init() {}
 
     /// Apply a screen capture taken before the window exists. Call from main thread.
     package func applyCapture(cgImage: CGImage, screenFrame: CGRect) {
         colorMap = ColorMap(capture: cgImage, screenFrame: screenFrame)
+        text = []
+    }
+
+    // MARK: - Text
+
+    /// Hand over text found in the capture: boxes in its pixels, top-left origin. It adds to
+    /// what was handed over before, since a screen is read a tile at a time.
+    package func addText(_ boxes: [CGRect]) {
+        guard !boxes.isEmpty else { return }
+        text += boxes
+        colorMap?.setText(text)
+    }
+
+    /// The text that lines pass through (not all that was handed over: `ColorMap.setText`).
+    package var textAreas: [ColorMap.TextArea] { colorMap?.textAreas ?? [] }
+
+    /// The color an area's text sits on, in the capture's own color space.
+    package func color(of area: ColorMap.TextArea, alpha: CGFloat = 1) -> CGColor? {
+        colorMap?.color(of: area, alpha: alpha)
+    }
+
+    /// The reading where the cursor last was, with the arrow presses made since. For when what a
+    /// scan sees changes under a still cursor: text was found, or passing through it was switched.
+    package func reread() -> DirectionalEdges? {
+        lastCursorPosition.flatMap { currentEdges(at: $0) }
     }
 
     /// Called on every mouse move. Resets skip counts, returns edges.
@@ -34,7 +67,7 @@ package final class EdgeDetector {
         return map.scan(from: point,
                         skipLeft: skipCounts.left, skipRight: skipCounts.right,
                         skipTop: skipCounts.top, skipBottom: skipCounts.bottom,
-                        findingSides: countsBorders)
+                        findingSides: countsBorders, passingText: passesThroughText)
             .edges(countingOwnBorders: countsBorders)
     }
 

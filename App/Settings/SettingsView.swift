@@ -103,6 +103,7 @@ struct GeneralSettingsView: View {
 
 struct MeasureSettingsView: View {
     @State private var countsBorders = AppPreferences.shared.countsBorders
+    @State private var passesThroughText = AppPreferences.shared.passesThroughText
 
     /// The green matches the crosshair's tick for an edge whose border was counted (CrosshairView).
     private static let bordersNote: AttributedString = {
@@ -139,6 +140,15 @@ struct MeasureSettingsView: View {
                 }
                 .onChange(of: countsBorders) { _, newValue in
                     AppPreferences.shared.countsBorders = newValue
+                }
+
+                Toggle(isOn: $passesThroughText) {
+                    SettingLabel("Lines Pass Through Text",
+                                 detail: passesThroughText ? "Measures what the text sits in. Press T in the overlay to switch."
+                                                           : "Lines stop at text. Press T in the overlay to switch.")
+                }
+                .onChange(of: passesThroughText) { _, newValue in
+                    AppPreferences.shared.passesThroughText = newValue
                 }
             } header: {
                 Text("Measurements")

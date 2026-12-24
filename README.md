@@ -46,6 +46,7 @@ Freeze your screen and measure pixel distances between any two edges — instant
 - **Automatic edge detection** scans outward from your cursor in all 4 directions
 - **Live W × H pill** updates as you move, showing exact pixel dimensions
 - **Crosshair renders in difference blend mode** — always visible on light and dark backgrounds
+- **Lines pass through text** — a label isn't an edge of its button: lines run through text to the edge of what it sits in, wherever you point. Text that lines pass through shows faded; press **T** to make it count again
 - **Arrow keys** skip to the next detected edge; **Shift + Arrow** brings it back
 - **Drag to select a region** — snaps to detected edges, shakes if too small
 - **Hover a selection** and click to remove it
@@ -108,7 +109,7 @@ Assign custom hotkeys to Measure and Alignment Guides in Settings. Hotkeys work 
 ### Settings
 Open from the menu bar dropdown. Three tabs:
 - **General** — version info and manual update check, Launch at Login, Show Hint Bar, Check for Updates Automatically, GitHub link
-- **Measure** — Measure shortcut, Count 1px Borders
+- **Measure** — Measure shortcut, Count 1px Borders, Lines Pass Through Text
 - **Alignment** — Alignment Guides shortcut, Remember Color and Direction
 
 ### Updates
@@ -125,6 +126,7 @@ Signed releases update themselves with [Sparkle](https://sparkle-project.org), a
 | Check for Updates Automatically | General | On / Off | Sparkle automatic update checks |
 | Measure Shortcut | Measure | Key combo | Global hotkey for Measure |
 | Count 1px Borders | Measure | On (default) / Off | A box measures with its own 1px border, not its neighbors' or a divider; off, no border counts. A green tick marks an edge where a border was counted |
+| Lines Pass Through Text | Measure | On (default) / Off | Lines run through text to the edge of what it sits in, and that text shows faded; off, they stop at it. **T** in the overlay switches it for the session. Text is found on your Mac with Apple's Vision; the first time after installing or a macOS update it takes about a minute and a half before it starts |
 | Alignment Guides Shortcut | Alignment | Key combo | Global hotkey for Alignment Guides |
 | Remember Color and Direction | Alignment | On / Off (default) | Start each session with the guide color and direction you used last |
 
@@ -140,6 +142,7 @@ Signed releases update themselves with [Sparkle](https://sparkle-project.org), a
 | Shift + Arrow | Un-skip (move edge closer) |
 | Mouse move | Reset all skip counts |
 | Drag | Select a region (snaps to edges) |
+| T | Text counts, or lines pass through it |
 | Z | Cycle zoom (1x → 2x → 4x → 1x) |
 | ESC | Exit |
 

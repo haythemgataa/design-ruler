@@ -40,5 +40,43 @@ final class SpeedReport: XCTestCase {
             }
             print(line)
         }
+
+        // A screen full of text: the text scene tiled, with its text handed over a quarter of the
+        // screen at a time, as a text finder does
+        let scene = Scene.text
+        let tile = Fixture.image(scene: scene.name, tag: "web-builtin") ?? scene.image(scale: 2)
+        let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                            space: tile.colorSpace!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+        var boxes: [CGRect] = []
+        for y in stride(from: 0, to: height, by: tile.height) {
+            for x in stride(from: 0, to: width, by: tile.width) {
+                // Bitmap contexts have their origin at the bottom left; the boxes count from the top
+                ctx.draw(tile, in: CGRect(x: x, y: height - y - tile.height, width: tile.width, height: tile.height))
+                boxes += scene.textAreas(scale: 2).map { $0.offsetBy(dx: CGFloat(x), dy: CGFloat(y)) }
+            }
+        }
+        let detector = EdgeDetector()
+        detector.applyCapture(cgImage: ctx.makeImage()!, screenFrame: CGRect(x: 0, y: 0, width: width / 2, height: height / 2))
+        var generator = SystemRandomNumberGenerator()
+        let points = (0..<5000).map { _ in
+            CGPoint(x: CGFloat.random(in: 0..<1728, using: &generator), y: CGFloat.random(in: 0..<1117, using: &generator))
+        }
+        func oneMove() -> Double {
+            let start = CFAbsoluteTimeGetCurrent()
+            for point in points { _ = detector.moved(to: point) }
+            return (CFAbsoluteTimeGetCurrent() - start) * 1_000_000 / Double(points.count)
+        }
+        var line = String(format: "text: one move before any text is known %.1f µs;", oneMove())
+        var takeIn: [Double] = []
+        for quarter in 0..<4 {
+            let start = CFAbsoluteTimeGetCurrent()
+            detector.addText(boxes.enumerated().filter { $0.offset % 4 == quarter }.map(\.element))
+            takeIn.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
+        }
+        line += " take in \(boxes.count) boxes in 4 parts \(takeIn.map { String(format: "%.1f", $0) }.joined(separator: " ")) ms, \(detector.textAreas.count) areas kept;"
+        line += String(format: " one move through text %.1f µs,", oneMove())
+        detector.passesThroughText = false
+        line += String(format: " with text counting %.1f µs", oneMove())
+        print(line)
     }
 }

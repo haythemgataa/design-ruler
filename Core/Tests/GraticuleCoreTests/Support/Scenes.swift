@@ -12,15 +12,20 @@ private let edgeDark = RGB.gray(61)
 private let edgeControl = RGB.gray(180)
 private let pageGray = RGB(243, 244, 246)
 private let edgeGray = RGB(229, 231, 235)
+private let ink = RGB(17, 24, 39)
+private let inkLight = RGB(229, 231, 235)
 
 // What the expected readings follow, with Count 1px Borders on:
 // - A box measures with its own border: from inside, the border around it counts.
 // - A neighbor's border doesn't: from outside a bordered box the reading stops at the box.
 // - A drag around a box reads what hovering inside it reads.
 // Off, no border counts.
+//
+// Lines pass through text: a reading is what it would be with the text gone, unless text counts
+// (the T key), or the text sits on a gradient.
 
 extension Scene {
-    static let all: [Scene] = [cards, borders, gradients, shadows, raised]
+    static let all: [Scene] = [cards, borders, gradients, shadows, raised, text]
 
     /// Flat colors only: cards and solid buttons on a light and a dark page.
     static let cards = Scene(
@@ -207,5 +212,66 @@ extension Scene {
         // A border is told from the shadow behind it by being exactly one color for a point: that
         // takes two pixels a point, and pixels the capture hasn't dithered
         needs: [.retina, .cleanPixels]
+    )
+
+    /// Text on cards, buttons and table rows. Every reading here is the box the text sits in.
+    static let text = Scene(
+        name: "text",
+        size: CGSize(width: 720, height: 320),
+        background: [Box(0, 0, 720, 320, .solid(pageLight)), Box(356, 204, 364, 116, .solid(pageDark))],
+        boxes: [
+            Box(24, 24, 320, 168, .solid(.white), border: (1, edgeLight)),             // card, inside: 318 × 166
+            Box(368, 24, 136, 40, .solid(blue)),
+            Box(528, 24, 120, 40, .solid(.white), border: (1, edgeControl)),           // inside: 118 × 38
+            Box(368, 88, 328, 105, .solid(.white), border: (1, edgeLight)),            // table, inside: 326 × 103
+            Box(369, 140, 326, 1, .solid(edgeLight)),                                  // between its two rows, 51 tall each
+            Box(24, 216, 320, 80, .vertical(RGB(88, 150, 255), RGB(40, 100, 220))),
+            Box(368, 216, 328, 80, .solid(cardDark), border: (1, edgeDark)),           // inside: 326 × 78
+        ],
+        labels: [
+            Label("Billing", 40, 36, ink, size: 15, bold: true),
+            Label("Invoices are sent on the first of the month", 40, 64, ink),
+            Label("and are due within thirty days. Late", 40, 84, ink),
+            Label("payments get one reminder, then a second", 40, 104, ink),
+            Label("with the account manager in copy.", 40, 124, ink),
+            Label("Save changes", 389, 34, .white, bold: true),
+            Label("Cancel", 566, 34, ink),
+            Label("Acme Inc.", 384, 105, ink),
+            Label("Paid", 520, 105, ink),
+            Label("$1,200.00", 616, 105, ink),
+            Label("Globex", 384, 157, ink),
+            Label("Due", 520, 157, ink),
+            Label("$860.00", 616, 157, ink),
+            Label("Upgrade to the team plan", 44, 246, .white, size: 15, bold: true),
+            Label("Shared inboxes, roles and an audit log.", 384, 246, inkLight),
+        ],
+        probes: [
+            // In the card's left padding, level with the paragraph's second line
+            Probe("card, across a line of its paragraph", .text, at: 31, 94,
+                  off: Reading(318, 166), on: Reading(320, 168)).throughText(across: true),
+            Probe("card, up through the four lines of its paragraph", .text, at: 180, 170,
+                  off: Reading(318, 166), on: Reading(320, 168)).throughText(down: true),
+            Probe("cursor on a letter of the paragraph", .text, at: 120, 114,
+                  off: Reading(318, 166), on: Reading(320, 168)).throughText(across: true),
+            Probe("solid button, across its label", .text, at: 377, 44, 136, 40).throughText(across: true),
+            Probe("bordered button, across its label", .text, at: 540, 44,
+                  off: Reading(118, 38), on: Reading(120, 40)).throughText(across: true),
+            Probe("bordered button, down through its label", .text, at: 588, 29,
+                  off: Reading(118, 38), on: Reading(120, 40)).throughText(down: true),
+            // up: the table's own border, which counts. down: the line between its rows, which doesn't
+            Probe("table row, across its three cells", .text, at: 375, 115,
+                  off: Reading(326, 51), on: Reading(328, 52)).throughText(across: true),
+            Probe("second table row, down through a cell", .text, at: 533, 148,
+                  off: Reading(326, 51), on: Reading(328, 52)).throughText(down: true),
+            // The label's background isn't one color, so the line stops at it
+            Probe("gradient banner, across its label", .text, at: 33, 256, 320, 80).throughText(across: true, stays: true),
+            Probe("dark card, across its label", .text, at: 375, 256,
+                  off: Reading(326, 78), on: Reading(328, 80)).throughText(across: true),
+        ],
+        drags: [
+            Drag("around the solid button with its label", .text, around: CGRect(x: 368, y: 24, width: 136, height: 40), margin: 8, 136, 40),
+            Drag("around the bordered button with its label", .text, around: CGRect(x: 528, y: 24, width: 120, height: 40), margin: 8,
+                 off: Reading(118, 38), on: Reading(120, 40)),
+        ]
     )
 }

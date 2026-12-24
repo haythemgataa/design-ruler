@@ -287,7 +287,7 @@ package class OverlayWindow: NSWindow, OverlayWindowProtocol {
             return
         }
         finishLaunch()
-        if OverlayWindow.isZoomKey(event) { // Z — zoom toggle (shared infrastructure)
+        if OverlayWindow.types(event, "z", ansiKeyCode: 6) { // Z — zoom toggle (shared infrastructure)
             guard !event.isARepeat else { return }  // holding Z must not keep cycling levels
             if hintBarView.superview != nil { hintBarView.pressKey(.zoom) }
             zoom { $0.stepUp() }
@@ -300,13 +300,13 @@ package class OverlayWindow: NSWindow, OverlayWindowProtocol {
         handleKeyDown(with: event)
     }
 
-    /// Z by the character it types, not its key position, so it follows AZERTY/QWERTZ layouts
-    /// (keyCode 6 is W on AZERTY, Y on QWERTZ). Layouts without Latin letters fall back to the
-    /// ANSI Z position.
-    private static func isZoomKey(_ event: NSEvent) -> Bool {
+    /// Whether a key press types `letter`: by the character, not the key's position, so a letter
+    /// shortcut follows AZERTY/QWERTZ layouts (keyCode 6 is Z on QWERTY, W on AZERTY, Y on
+    /// QWERTZ). Layouts without Latin letters fall back to the letter's position on an ANSI keyboard.
+    package static func types(_ event: NSEvent, _ letter: Unicode.Scalar, ansiKeyCode: UInt16) -> Bool {
         guard let scalars = event.charactersIgnoringModifiers?.lowercased().unicodeScalars,
               scalars.count == 1, let scalar = scalars.first else { return false }
-        return scalar.isASCII ? scalar == "z" : event.keyCode == 6
+        return scalar.isASCII ? scalar == letter : event.keyCode == ansiKeyCode
     }
 
     // MARK: - Subclass Helpers

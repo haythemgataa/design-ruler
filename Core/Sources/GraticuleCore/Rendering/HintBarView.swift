@@ -8,7 +8,7 @@ package final class HintBarView: NSView {
     // MARK: - Public key identifiers
 
     package enum KeyID: Hashable, CaseIterable {
-        case up, down, left, right, shift, esc, tab, space, zoom
+        case up, down, left, right, shift, esc, tab, space, zoom, text
     }
 
     package enum BarState {

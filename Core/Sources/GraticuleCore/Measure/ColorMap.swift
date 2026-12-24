@@ -15,6 +15,8 @@ package final class ColorMap {
     private let base: UnsafePointer<UInt8>   // 4 bytes per pixel, rows `bytesPerRow` apart
     private let bytesPerRow: Int
     private let colorOffset: Int             // where a pixel's three color bytes start: 0, or 1 after a leading alpha
+    private let blueFirst: Bool              // the three bytes are blue, green, red (red, green, blue otherwise)
+    private let colorSpace: CGColorSpace     // the capture's own, for showing one of its colors again
 
     /// The numbers the scans run on. A level is one step of an 8-bit channel; a change is measured
     /// on the channel that changes most.
@@ -49,6 +51,10 @@ package final class ColorMap {
         static let antialiasContrast: Float = 8
         /// How far past a break to look for the larger one a ramp is heading for.
         static let rampReach = 8
+        /// Points around a found text box that belong to it: its anti-aliasing, a box drawn tight.
+        static let textMargin: CGFloat = 1.5
+        /// Text sits on one color if the pixels around it are all within this of each other.
+        static let textGround: Int32 = 3
     }
 
     // MARK: - Taking in a capture
@@ -60,10 +66,10 @@ package final class ColorMap {
         guard image.width > 0, image.height > 0, screenFrame.width > 0 else { return nil }
         if image.bitsPerComponent == 8, image.bitsPerPixel == 32,
            !image.bitmapInfo.contains(.floatComponents), image.decode == nil,
-           let offset = Self.colorOffset(of: image), let data = image.dataProvider?.data,
+           let offset = Self.colorOffset(of: image), let own = image.colorSpace, let data = image.dataProvider?.data,
            CFDataGetLength(data) >= image.bytesPerRow * (image.height - 1) + image.width * 4 {
             self.init(data: data, width: image.width, height: image.height, bytesPerRow: image.bytesPerRow,
-                      colorOffset: offset, screenFrame: screenFrame)
+                      colorOffset: offset, blueFirst: image.byteOrderInfo == .order32Little, colorSpace: own, screenFrame: screenFrame)
             return
         }
         // Any other layout: redraw as RGBA in the image's own color space, which converts nothing
@@ -74,23 +80,26 @@ package final class ColorMap {
                                       bytesPerRow: image.width * 4, space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        self.init(width: image.width, height: image.height, pixels: pixels, screenFrame: screenFrame)
+        self.init(width: image.width, height: image.height, pixels: pixels, colorSpace: space, screenFrame: screenFrame)
     }
 
-    /// RGBA pixels, 4 bytes each, rows packed.
-    package convenience init(width: Int, height: Int, pixels: [UInt8], screenFrame: CGRect) {
+    /// RGBA pixels, 4 bytes each, rows packed. sRGB unless `colorSpace` says otherwise.
+    package convenience init(width: Int, height: Int, pixels: [UInt8], colorSpace: CGColorSpace? = nil, screenFrame: CGRect) {
         precondition(pixels.count >= width * height * 4)
         self.init(data: Data(pixels) as CFData, width: width, height: height, bytesPerRow: width * 4,
-                  colorOffset: 0, screenFrame: screenFrame)
+                  colorOffset: 0, blueFirst: false, colorSpace: colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!, screenFrame: screenFrame)
     }
 
-    private init(data: CFData, width: Int, height: Int, bytesPerRow: Int, colorOffset: Int, screenFrame: CGRect) {
+    private init(data: CFData, width: Int, height: Int, bytesPerRow: Int, colorOffset: Int, blueFirst: Bool,
+                 colorSpace: CGColorSpace, screenFrame: CGRect) {
         self.data = data
         self.base = CFDataGetBytePtr(data)
         self.width = width
         self.height = height
         self.bytesPerRow = bytesPerRow
         self.colorOffset = colorOffset
+        self.blueFirst = blueFirst
+        self.colorSpace = colorSpace
         self.screenFrame = screenFrame
         self.scale = CGFloat(width) / screenFrame.width
     }
@@ -197,13 +206,27 @@ package final class ColorMap {
     ///
     /// An edge is a break in the color, not a drift: the scan follows gradients, soft shadows and
     /// the capture's dither, and stops where a pixel leaves what they predict.
-    private func walk(x: Int, y: Int, dx: Int, dy: Int, skip: Int = 0, limit: Int = .max) -> Stop? {
+    ///
+    /// `passingText`: text (`setText`) isn't an edge. The scan carries on from its far side, and a
+    /// scan that starts on text leaves it first. Otherwise text stops the scan like anything else,
+    /// and is skipped a block at a time.
+    private func walk(x: Int, y: Int, dx: Int, dy: Int, skip: Int = 0, limit: Int = .max, passingText: Bool = false) -> Stop? {
         let line = Line(self, x: x, y: y, dx: dx, dy: dy)
         let reach = min(line.reach, limit)
-        var reading = self.reading(on: line, at: 0, floor: -line.behind)
+        let hasText = !textMask.isEmpty
         var step = 0
-        var areaStart = 0       // where the area being scanned begins: the start, or past the last skipped edge
+        var areaStart = 0       // where the area being scanned begins: the start, or past the last skipped edge or text
         var skipped = 0
+        var reading: Reading
+        if hasText, passingText, isText(line, 0) {
+            // The cursor is on text: measure what the text sits in
+            step = textEnd(from: 0, on: line)
+            guard step <= reach else { return nil }
+            areaStart = step
+            reading = self.reading(on: line, at: step, floor: step)
+        } else {
+            reading = self.reading(on: line, at: 0, floor: -line.behind)
+        }
 
         while true {
             // The next edge: the first pixel that breaks from the area's reading
@@ -250,6 +273,14 @@ package final class ColorMap {
                 i += 1
             }
             guard edge >= 0, edge <= reach else { return nil }
+            if hasText, passingText, isText(line, edge) {
+                // Text, not an edge: on from its far side, where the color it sits on shows again
+                step = textEnd(from: edge, on: line)
+                guard step <= reach else { return nil }
+                areaStart = step
+                reading = self.reading(on: line, at: step, floor: step)
+                continue
+            }
             if softened == false, rampRunsOn(from: edge, on: line) {
                 // Not an edge yet: a ramp getting steeper on its way to one (a tight shadow against
                 // its card). Follow it from here.
@@ -272,9 +303,17 @@ package final class ColorMap {
                 return Stop(steps: edge, border: borderWidth(at: edge, before: before, on: line))
             }
 
+            skipped += 1
+            if hasText, isText(line, edge) {
+                // Text that counts is skipped a block at a time, not a letter at a time
+                step = textEnd(from: edge, on: line)
+                guard step <= reach else { return nil }
+                areaStart = step
+                reading = self.reading(on: line, at: step, floor: step)
+                continue
+            }
             // Skip it: the next area starts where the pixels settle again. Each is compared with
             // the one before it, never with the area left behind, which a new area always differs from.
-            skipped += 1
             var start = edge + 1
             var run = 1
             var j = start + 1
@@ -609,6 +648,183 @@ package final class ColorMap {
         return nil
     }
 
+    // MARK: - Text
+
+    /// A piece of the capture where there is text that lines pass through.
+    package struct TextArea: Hashable {
+        /// In the capture's pixels, top-left origin: a found box and the margin around it, or
+        /// what another area left of them. No two overlap.
+        package let x: Int, y: Int, width: Int, height: Int
+        /// The one color the text sits on: red, green, blue as the capture holds them.
+        package let ground: SIMD3<UInt8>
+
+        package var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+        /// Where it is, whatever color it has: what tells one area from another.
+        package var place: SIMD4<Int32> { SIMD4(Int32(x), Int32(y), Int32(width), Int32(height)) }
+    }
+
+    /// The text lines pass through: what `setText` kept of the boxes it was given.
+    package private(set) var textAreas: [TextArea] = []
+    /// One bit per pixel, set inside `textAreas`, in rows of `maskStride` words. Empty without text.
+    private var textMask: [UInt64] = []
+    private var maskStride = 0
+
+    /// Whole pixels, both ends included.
+    private struct PixelRect {
+        var x0: Int, y0: Int, x1: Int, y1: Int
+
+        /// `box` grown by `margin`, as far as it lies on a capture `width` by `height`. Nil for a
+        /// box that isn't on the capture, or that leaves nothing of it uncovered to compare with.
+        init?(_ box: CGRect, margin: Int, width: Int, height: Int) {
+            guard box.minX.isFinite, box.minY.isFinite, box.width.isFinite, box.height.isFinite, box.width > 0, box.height > 0,
+                  box.maxX > 0, box.maxY > 0, box.minX < CGFloat(width), box.minY < CGFloat(height) else { return nil }
+            func pixel(_ v: CGFloat, upTo limit: Int) -> Int { Int(min(max(v, -1), CGFloat(limit) + 1)) }
+            x0 = max(pixel(box.minX.rounded(.down), upTo: width) - margin, 0)
+            y0 = max(pixel(box.minY.rounded(.down), upTo: height) - margin, 0)
+            x1 = min(pixel(box.maxX.rounded(.up), upTo: width) - 1 + margin, width - 1)
+            y1 = min(pixel(box.maxY.rounded(.up), upTo: height) - 1 + margin, height - 1)
+            guard x0 <= x1, y0 <= y1, x0 > 0 || y0 > 0 || x1 < width - 1 || y1 < height - 1 else { return nil }
+        }
+
+        private init(x0: Int, y0: Int, x1: Int, y1: Int) {
+            (self.x0, self.y0, self.x1, self.y1) = (x0, y0, x1, y1)
+        }
+
+        func touches(_ other: PixelRect) -> Bool {
+            x0 <= other.x1 && other.x0 <= x1 && y0 <= other.y1 && other.y0 <= y1
+        }
+
+        /// What is left of this once `cut` is taken out: up to four pieces.
+        func without(_ cut: PixelRect) -> [PixelRect] {
+            guard touches(cut) else { return [self] }
+            var pieces: [PixelRect] = []
+            if cut.y0 > y0 { pieces.append(PixelRect(x0: x0, y0: y0, x1: x1, y1: cut.y0 - 1)) }
+            if cut.y1 < y1 { pieces.append(PixelRect(x0: x0, y0: cut.y1 + 1, x1: x1, y1: y1)) }
+            let top = max(y0, cut.y0), bottom = min(y1, cut.y1)
+            if cut.x0 > x0 { pieces.append(PixelRect(x0: x0, y0: top, x1: cut.x0 - 1, y1: bottom)) }
+            if cut.x1 < x1 { pieces.append(PixelRect(x0: cut.x1 + 1, y0: top, x1: x1, y1: bottom)) }
+            return pieces
+        }
+    }
+
+    /// Take the text a finder found: `boxes` in the capture's pixels, top-left origin. Pass all
+    /// of it each time, as more is found.
+    ///
+    /// Lines only pass through text that sits on one color: the pixels just around its box, where
+    /// no other such text lies, have to be within `textGround` of each other. Text on a gradient
+    /// or a photo, or with an edge running through it, stays in the way. So on the far side of
+    /// any text a line passes it is back in the area it left, and the text has one color to fade into.
+    package func setText(_ boxes: [CGRect]) {
+        let margin = Int((Tune.textMargin * scale).rounded(.up))
+        var rects = boxes.compactMap { PixelRect($0, margin: margin, width: width, height: height) }
+        var grounds: [Ground] = []
+        var mask: [UInt64] = []
+        let stride = (width + 63) / 64
+
+        // A box's neighbors only stand in for its surroundings if they are kept themselves, so
+        // drop what fails and look again, until nothing does. What isn't on one color goes first.
+        // A box with other boxes all around it can't be told yet: it goes once those have held
+        // (it lies inside them, so nothing is lost), not while they may still go themselves.
+        while true {
+            mask = [UInt64](repeating: 0, count: stride * height)
+            for rect in rects { Self.fill(rect, in: &mask, stride: stride) }
+            grounds = rects.map { ground(around: $0, mask: mask, stride: stride) }
+            let failing: Ground = grounds.contains(.mixed) ? .mixed : .hidden
+            let kept = zip(rects, grounds).filter { $0.1 != failing }.map(\.0)
+            if kept.count == rects.count { break }
+            rects = kept
+        }
+
+        // Boxes overlap (a line found twice where two tiles meet): each area is what the ones
+        // before it left of its box
+        var areas: [TextArea] = []
+        for (index, rect) in rects.enumerated() {
+            var pieces = [rect]
+            for earlier in rects[..<index] where rect.touches(earlier) {
+                pieces = pieces.flatMap { $0.without(earlier) }
+            }
+            guard case .one(let ground) = grounds[index] else { continue }
+            areas += pieces.map {
+                TextArea(x: $0.x0, y: $0.y0, width: $0.x1 - $0.x0 + 1, height: $0.y1 - $0.y0 + 1, ground: ground)
+            }
+        }
+        textAreas = areas
+        textMask = rects.isEmpty ? [] : mask
+        maskStride = stride
+    }
+
+    /// An area's ground as a color in the capture's own color space, so it shows as the pixels
+    /// around the text do.
+    package func color(of area: TextArea, alpha: CGFloat = 1) -> CGColor {
+        let c = area.ground
+        return CGColor(colorSpace: colorSpace, components: [CGFloat(c.x) / 255, CGFloat(c.y) / 255, CGFloat(c.z) / 255, alpha])
+            ?? CGColor(srgbRed: CGFloat(c.x) / 255, green: CGFloat(c.y) / 255, blue: CGFloat(c.z) / 255, alpha: alpha)
+    }
+
+    private static func fill(_ rect: PixelRect, in mask: inout [UInt64], stride: Int) {
+        for y in rect.y0...rect.y1 {
+            var x = rect.x0
+            while x <= rect.x1 {
+                let word = x >> 6
+                let last = min(rect.x1 - (word << 6), 63)
+                let upToLast = last == 63 ? ~UInt64(0) : (UInt64(1) << UInt64(last + 1)) - 1
+                mask[y * stride + word] |= upToLast & ~((UInt64(1) << UInt64(x & 63)) - 1)
+                x = (word + 1) << 6
+            }
+        }
+    }
+
+    /// What a box of text sits on.
+    private enum Ground: Equatable {
+        /// One color: red, green, blue.
+        case one(SIMD3<UInt8>)
+        /// More than one: a gradient, a photo, an edge.
+        case mixed
+        /// Can't be seen: other text lies all around the box.
+        case hidden
+    }
+
+    /// What is around `rect`: the pixels just outside it that `mask` leaves free. One color (their
+    /// mean) if they are within `textGround` of each other.
+    private func ground(around rect: PixelRect, mask: [UInt64], stride: Int) -> Ground {
+        var low = Color(repeating: 255), high = Color.zero, sum = Color.zero
+        var count: Int32 = 0
+        func take(_ x: Int, _ y: Int) {
+            guard x >= 0, x < width, y >= 0, y < height,
+                  (mask[y * stride + (x >> 6)] >> UInt64(x & 63)) & 1 == 0 else { return }
+            let pixel = color(x, y)
+            low = pointwiseMin(low, pixel)
+            high = pointwiseMax(high, pixel)
+            sum &+= pixel
+            count += 1
+        }
+        for x in (rect.x0 - 1)...(rect.x1 + 1) {
+            take(x, rect.y0 - 1)
+            take(x, rect.y1 + 1)
+        }
+        for y in rect.y0...rect.y1 {
+            take(rect.x0 - 1, y)
+            take(rect.x1 + 1, y)
+        }
+        guard count > 0 else { return .hidden }
+        guard (high &- low).max() <= Tune.textGround else { return .mixed }
+        let mean = (sum &+ Color(repeating: count / 2)) / Color(repeating: count)
+        let bytes = SIMD3<UInt8>(truncatingIfNeeded: mean)
+        return .one(blueFirst ? SIMD3(bytes.z, bytes.y, bytes.x) : bytes)
+    }
+
+    @inline(__always) private func isText(_ line: Line, _ step: Int) -> Bool {
+        let x = line.x + line.dx * step, y = line.y + line.dy * step
+        return (textMask[y * maskStride + (x >> 6)] >> UInt64(x & 63)) & 1 == 1
+    }
+
+    /// The first step from `step` on that isn't on text: `line.reach + 1` if text runs to the capture's end.
+    private func textEnd(from step: Int, on line: Line) -> Int {
+        var end = step
+        while end <= line.reach, isText(line, end) { end += 1 }
+        return end
+    }
+
     // MARK: - Hover: four directions from the cursor
 
     /// The stops around a point, before deciding whether their borders count.
@@ -655,12 +871,13 @@ package final class ColorMap {
 
     /// Scan from a screen point (CG coords) in the four directions, skipping `skip…` nearer edges.
     /// `findingSides` also works out whose border each stop's is (`Stop.wraps`), which costs a walk along it.
+    /// `passingText`: lines pass through the text `setText` kept.
     package func scan(from point: CGPoint, skipLeft: Int = 0, skipRight: Int = 0,
-                      skipTop: Int = 0, skipBottom: Int = 0, findingSides: Bool = false) -> Scan {
+                      skipTop: Int = 0, skipBottom: Int = 0, findingSides: Bool = false, passingText: Bool = false) -> Scan {
         let px = min(max(Int((point.x - screenFrame.origin.x) * scale), 0), width - 1)
         let py = min(max(Int((point.y - screenFrame.origin.y) * scale), 0), height - 1)
         func stop(_ dx: Int, _ dy: Int, _ skip: Int) -> Stop? {
-            guard var stop = walk(x: px, y: py, dx: dx, dy: dy, skip: skip) else { return nil }
+            guard var stop = walk(x: px, y: py, dx: dx, dy: dy, skip: skip, passingText: passingText) else { return nil }
             if findingSides, stop.border > 0 {
                 stop.wraps = side(ofBorderAt: stop.steps, width: stop.border, on: Line(self, x: px, y: py, dx: dx, dy: dy))
             }
@@ -737,7 +954,8 @@ package final class ColorMap {
     ///
     /// The same scan as hovering, so it passes through a shadow around the object and stops at the
     /// object. A drag is around its object, so the object's 1px border is its own: `countingBorder`
-    /// makes it part of the object, as it is for a hover inside.
+    /// makes it part of the object, as it is for a hover inside. Text is an object here, whatever
+    /// lines do when hovering: a drag around a paragraph snaps to it.
     package func snap(_ rect: CGRect, countingBorder: Bool, samplesPerSide: Int = 7) -> CGRect? {
         let s = scale
         let sf = screenFrame

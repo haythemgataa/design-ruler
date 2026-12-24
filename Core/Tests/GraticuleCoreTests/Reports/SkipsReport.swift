@@ -12,7 +12,7 @@ final class SkipsReport: XCTestCase {
         var lines: [String] = []
         for scene in Scene.all {
             for mode in Borders.allCases {
-                let shot = Screenshot(scene.image(scale: 2), scale: 2, borders: mode)
+                let shot = Screenshot(scene, scene.image(scale: 2), scale: 2, borders: mode)
                 for probe in scene.probes {
                     for (name, direction) in [("left", EdgeDetector.Direction.left), ("right", .right), ("up", .top), ("down", .bottom)] {
                         lines.append("\(scene.name)\t\(probe.name)\t\(mode.rawValue)\t\(name)\t" + shot.presses(direction, from: probe.at).joined(separator: " "))

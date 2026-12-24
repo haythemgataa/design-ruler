@@ -1,9 +1,10 @@
 import CoreGraphics
+import CoreText
 import Foundation
 
-// A test page: boxes on a background, in points with a top-left origin (the capture's own
-// coordinates). The same scene draws in code (`bitmap`), as HTML (`html`, for a web view) and
-// into a view (`draw`), so one list of right answers covers images made three ways.
+// A test page: boxes and lines of text on a background, in points with a top-left origin (the
+// capture's own coordinates). The same scene draws in code (`bitmap`), as HTML (`html`, for a web
+// view) and into a view (`draw`), so one list of right answers covers images made three ways.
 // No dependency on GraticuleCore: the capture tool that makes the fixtures compiles this file too.
 
 struct RGB: Equatable {
@@ -51,6 +52,52 @@ struct Box {
     }
 }
 
+/// One line of text in Helvetica, set by Core Text in code and by the web view from the same numbers.
+struct Label {
+    var text: String
+    var x: CGFloat, y: CGFloat      // the top-left corner of its line box, `lineHeight` tall
+    var size: CGFloat
+    var bold: Bool
+    var color: RGB
+
+    static let lineHeight: CGFloat = 20
+
+    init(_ text: String, _ x: CGFloat, _ y: CGFloat, _ color: RGB, size: CGFloat = 14, bold: Bool = false) {
+        (self.text, self.x, self.y, self.color, self.size, self.bold) = (text, x, y, color, size, bold)
+    }
+
+    private var font: CTFont { CTFontCreateWithName((bold ? "Helvetica-Bold" : "Helvetica") as CFString, size, nil) }
+
+    private var line: CTLine {
+        let attributes = [kCTFontAttributeName: font, kCTForegroundColorAttributeName: color.cgColor] as [CFString: Any]
+        return CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, text as CFString, attributes as CFDictionary)!)
+    }
+
+    /// Where the text is, as a text finder would give it: its line box, with 2 points to spare at
+    /// each end (a web view sets the same line a point wider or narrower than Core Text).
+    var rect: CGRect {
+        let width = CTLineGetTypographicBounds(line, nil, nil, nil)
+        return CGRect(x: x - 2, y: y, width: CGFloat(width).rounded(.up) + 4, height: Self.lineHeight)
+    }
+
+    /// Draw into a context whose user space has a top-left origin. The baseline sits where CSS
+    /// puts it: the font's ascent and descent centered in the line box.
+    func draw(in ctx: CGContext) {
+        let ascent = CTFontGetAscent(font), descent = CTFontGetDescent(font)
+        ctx.saveGState()
+        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        ctx.textPosition = CGPoint(x: x, y: y + (Self.lineHeight - ascent - descent) / 2 + ascent)
+        CTLineDraw(line, ctx)
+        ctx.restoreGState()
+    }
+
+    var html: String {
+        let escaped = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+        func n(_ v: CGFloat) -> String { v == v.rounded() ? "\(Int(v))" : "\(v)" }
+        return "<span style=\"left:\(n(x))px;top:\(n(y))px;font:\(bold ? "bold " : "")\(n(size))px/\(n(Self.lineHeight))px Helvetica;color:\(color.css)\">\(escaped)</span>"
+    }
+}
+
 /// Count 1px Borders, the Measure tab's switch. On, a box measures with its own 1px border: the
 /// border counts from inside the box, a neighbor's doesn't from outside, a divider counts on
 /// neither side. Off, no border counts.
@@ -62,7 +109,7 @@ struct Reading: Equatable, CustomStringConvertible {
     var description: String { "\(w) × \(h)" }
 }
 
-enum Topic: String { case flat, border, gradient, shadow }
+enum Topic: String { case flat, border, gradient, shadow, text }
 
 /// What a case needs from the image before its reading can be right.
 enum Needs {
@@ -79,10 +126,23 @@ struct Probe {
     var at: CGPoint
     var expect: [Borders: Reading]
     var needs: Needs? = nil
+    /// Text lies between the cursor and the edges `expect` is measured to: on its horizontal line
+    /// (`textAcross`), on its vertical one (`textDown`). Lines pass through text, so `expect`
+    /// holds. Where text counts the line stops at a letter instead, short of `expect`.
+    var textAcross = false
+    var textDown = false
+    /// That text sits on a gradient, where lines stop at it whether text counts or not.
+    var textStays = false
 
     func needing(_ needs: Needs) -> Probe {
         var copy = self
         copy.needs = needs
+        return copy
+    }
+
+    func throughText(across: Bool = false, down: Bool = false, stays: Bool = false) -> Probe {
+        var copy = self
+        (copy.textAcross, copy.textDown, copy.textStays) = (across, down, stays)
         return copy
     }
 
@@ -119,6 +179,7 @@ struct Scene {
     var size: CGSize
     var background: [Box]       // page areas, drawn first
     var boxes: [Box]
+    var labels: [Label] = []    // text, drawn over the boxes
     var probes: [Probe]
     var drags: [Drag] = []
     var needs: [Needs] = []     // what every case in it needs from the image
@@ -167,6 +228,13 @@ struct Scene {
             }
             ctx.restoreGState()
         }
+        for label in labels { label.draw(in: ctx) }
+    }
+
+    /// Where the scene's text is, in the pixels of an image at `scale`: what a text finder
+    /// should hand the detector.
+    func textAreas(scale: Int) -> [CGRect] {
+        labels.map { $0.rect.applying(CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale))) }
     }
 
     private static func gradient(_ ctx: CGContext, _ a: RGB, _ b: RGB, from: CGPoint, to: CGPoint) {
@@ -236,11 +304,13 @@ struct Scene {
             if let s = box.shadow { style += "box-shadow:\(n(s.dx))px \(n(s.dy))px \(n(s.blur))px \(s.color.css);" }
             body += "<div style=\"\(style)\"></div>\n"
         }
+        for label in labels { body += label.html + "\n" }
         return """
         <!doctype html><html><head><meta charset="utf-8"><style>
         html,body{margin:0;overflow:hidden}
         body{width:\(n(size.width))px;height:\(n(size.height))px;position:relative}
         div{position:absolute;box-sizing:border-box}
+        span{position:absolute;white-space:nowrap}
         </style></head><body>
         \(body)</body></html>
         """
