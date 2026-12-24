@@ -25,6 +25,13 @@ final class TextTests: XCTestCase {
         scene.labels.first { $0.text == text }!.rect
     }
 
+    /// The pixels in a list of rectangles that don't overlap.
+    private func area(_ rects: [CGRect]) -> CGFloat {
+        var total: CGFloat = 0
+        for rect in rects where !rect.isNull { total += rect.width * rect.height }
+        return total
+    }
+
     // MARK: - The scene's own numbers
 
     /// The readings the scene expects are those of the same page with no text on it.
@@ -83,7 +90,7 @@ final class TextTests: XCTestCase {
             for (label, pixels) in zip(scene.labels, scene.textAreas(scale: scale)) where label.text != "Upgrade to the team plan" {
                 // The label's box and its margin are covered, by one area or by several that share it
                 let box = pixels.insetBy(dx: -margin, dy: -margin)
-                let covered = areas.map { $0.rect.intersection(box) }.filter { !$0.isNull }.reduce(0) { $0 + $1.width * $1.height }
+                let covered = area(areas.map { $0.rect.intersection(box) })
                 XCTAssertEqual(covered, box.width * box.height, "\(source): \(label.text)")
                 guard alone.contains(label.text) else { continue }
                 let area = try XCTUnwrap(areas.first { $0.rect == box }, "\(source): \(label.text) has an area of its own")
@@ -173,10 +180,11 @@ final class TextTests: XCTestCase {
         let image = scene.image(scale: 2)
         let good = scene.textAreas(scale: 2)
         let alone = Screenshot(image, scale: 2, borders: .on, text: good).detector.textAreas
-        let inside = good.map { $0.insetBy(dx: 12, dy: 8) }
-        XCTAssertEqual(Screenshot(image, scale: 2, borders: .on, text: good + inside).detector.textAreas, alone)
-        XCTAssertEqual(Screenshot(image, scale: 2, borders: .on, text: inside + good).detector.textAreas.map(\.rect).reduce(0) { $0 + $1.width * $1.height },
-                       alone.map(\.rect).reduce(0) { $0 + $1.width * $1.height }, "the same pixels, cut up another way")
+        let inside: [CGRect] = good.map { $0.insetBy(dx: 12, dy: 8) }
+        let after: [CGRect] = good + inside, before: [CGRect] = inside + good
+        XCTAssertEqual(Screenshot(image, scale: 2, borders: .on, text: after).detector.textAreas, alone)
+        let cut: [CGRect] = Screenshot(image, scale: 2, borders: .on, text: before).detector.textAreas.map(\.rect)
+        XCTAssertEqual(area(cut), area(alone.map(\.rect)), "the same pixels, cut up another way")
     }
 
     // MARK: - Drags
