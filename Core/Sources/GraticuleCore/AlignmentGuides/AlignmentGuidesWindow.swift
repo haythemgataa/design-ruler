@@ -59,19 +59,17 @@ package final class AlignmentGuidesWindow: OverlayWindow {
         containerView.addSubview(guidelineView)
         self.guidelineView = guidelineView
 
-        let scale = backingScaleFactor
+        let pill = GlassPill()
+        containerView.addSubview(pill)
         self.guideLineManager = GuideLineManager(
             parentLayer: guidelineView.layer!,
-            scale: scale,
+            pill: pill,
+            scale: backingScaleFactor,
             screenSize: size
         )
 
         // The zoom lens, over every guide and its pill; the guides show again inside it
-        let lens = setupLens(screenshot: screenshot, screenSize: size)
-        let lensView = NSView(frame: NSRect(origin: .zero, size: size))
-        lensView.wantsLayer = true
-        lensView.layer?.addSublayer(lens.root)
-        containerView.addSubview(lensView)
+        let lens = addLens(to: containerView, screenshot: screenshot)
         guideLineManager.attach(lensMarks: lens.marks, lensColors: lens.colors)
 
         contentView = containerView
@@ -86,7 +84,32 @@ package final class AlignmentGuidesWindow: OverlayWindow {
     /// nothing on screen scales, zoom is a lens. A window point is a capture point.
     private let zoomState = ZoomState()
 
-    private func capturePoint(from windowPoint: NSPoint) -> NSPoint { windowPoint }
+    /// Where the guide goes with the cursor at `windowPoint`: on the nearest boundary between two
+    /// pixels, on both axes. It draws sharp there, and stays on an edge at any zoom.
+    private func capturePoint(from windowPoint: NSPoint) -> NSPoint {
+        let scale = backingScaleFactor
+        return NSPoint(x: (windowPoint.x * scale).rounded() / scale, y: (windowPoint.y * scale).rounded() / scale)
+    }
+
+    /// The lens is centered on the guide, so the guide runs straight through it from rim to rim.
+    /// Along the guide it goes by pixels, like Measure's.
+    override package func lensSpot(for windowPoint: NSPoint) -> CGPoint {
+        var spot = super.lensSpot(for: windowPoint)
+        let guide = capturePoint(from: windowPoint), scale = backingScaleFactor
+        if cursorDirection == .vertical {
+            spot.x = (guide.x * scale).rounded()
+        } else {
+            spot.y = ((screenBounds.height - guide.y) * scale).rounded()
+        }
+        return spot
+    }
+
+    /// Redraw the guides in the lens, and tell it where the guide on the cursor runs to its rim.
+    private func showGuidesInLens() {
+        guideLineManager.showInLens(lens)
+        let vertical = cursorDirection == .vertical, runs = guideLineManager.hasLineOnCursor
+        zoomLens?.arms = RimArms(left: runs && !vertical, right: runs && !vertical, up: runs && vertical, down: runs && vertical)
+    }
 
     // MARK: - Coordinator-dispatched actions
 
@@ -94,7 +117,7 @@ package final class AlignmentGuidesWindow: OverlayWindow {
     package func performCycleStyle() {
         if hintBarView.superview != nil { hintBarView.pressKey(.space) }
         guideLineManager.cycleStyle(windowPoint: lastCursorPosition)
-        guideLineManager.showInLens(lens)
+        showGuidesInLens()
     }
 
     package func releaseSpaceKey() {
@@ -105,7 +128,8 @@ package final class AlignmentGuidesWindow: OverlayWindow {
     package func performToggleDirection() {
         if hintBarView.superview != nil { hintBarView.pressKey(.tab) }
         guideLineManager.toggleDirection(windowPoint: lastCursorPosition)
-        guideLineManager.showInLens(lens)
+        trackCursor(to: lastCursorPosition)         // the lens centers on the guide, which has turned
+        showGuidesInLens()
         let newCursor: NSCursor = cursorDirection == .vertical ? .resizeLeftRight : .resizeUpDown
         CursorManager.shared.updateResize(newCursor)
     }
@@ -139,7 +163,7 @@ package final class AlignmentGuidesWindow: OverlayWindow {
         hintBarEntrance()
 
         guard let layer = guidelineView.layer else { return }
-        let cursor = lastCursorPosition, style = guideLineManager.currentStyleValue
+        let cursor = cp, style = guideLineManager.currentStyleValue
         let launch = SnapLaunch(
             cursor: cursor, scale: backingScaleFactor, direction: cursorDirection,
             color: style.useDifferenceBlend ? nil : style.color,
@@ -168,14 +192,14 @@ package final class AlignmentGuidesWindow: OverlayWindow {
             }
         }
 
-        guideLineManager.showInLens(lens)
+        showGuidesInLens()
     }
 
     override package func lensDidChange() {
         // A frame of a zoom change: redraw the guides in the lens, and the preview so its pill
         // stays clear of the glass
-        guideLineManager.showInLens(lens)
-        guideLineManager.updatePreview(capturePoint: lastCursorPosition, windowPoint: lastCursorPosition)
+        showGuidesInLens()
+        guideLineManager.updatePreview(capturePoint: capturePoint(from: lastCursorPosition), windowPoint: lastCursorPosition)
     }
 
     override package func handleKeyDown(with event: NSEvent) {
@@ -232,13 +256,13 @@ package final class AlignmentGuidesWindow: OverlayWindow {
             guideLineManager.resetRemoveMode()
             let cp = capturePoint(from: windowPoint)
             guideLineManager.updatePreview(capturePoint: cp, windowPoint: windowPoint)
-            guideLineManager.showInLens(lens)
+            showGuidesInLens()
             CursorManager.shared.transitionBack()
             return
         }
 
         guideLineManager.placeGuide(windowPoint: windowPoint)
-        guideLineManager.showInLens(lens)
+        showGuidesInLens()
     }
 
     override package func keyUp(with event: NSEvent) {

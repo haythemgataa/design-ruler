@@ -6,6 +6,8 @@ import QuartzCore
 package final class SelectionManager {
     package private(set) var selections: [SelectionOverlay] = []
     private let parentLayer: CALayer
+    /// Where the selections' size pills go: over the outlines, under the zoom lens.
+    private let pills: NSView
     private let edgeDetector: EdgeDetector
     private let scale: CGFloat
     /// The zoom lens's group for marks drawn in white: every selection shows in it too.
@@ -17,8 +19,9 @@ package final class SelectionManager {
     private var captureOrigin: CGPoint?
     private var liveSelection: SelectionOverlay?
 
-    package init(parentLayer: CALayer, lensMarks: CALayer?, edgeDetector: EdgeDetector, scale: CGFloat) {
+    package init(parentLayer: CALayer, pills: NSView, lensMarks: CALayer?, edgeDetector: EdgeDetector, scale: CGFloat) {
         self.parentLayer = parentLayer
+        self.pills = pills
         self.lensMarks = lensMarks
         self.edgeDetector = edgeDetector
         self.scale = scale
@@ -30,7 +33,7 @@ package final class SelectionManager {
     package func startDrag(at point: CGPoint) {
         captureOrigin = point
         let captureRect = CGRect(origin: point, size: .zero)
-        let sel = SelectionOverlay(captureRect: captureRect, parentLayer: parentLayer, lensMarks: lensMarks, scale: scale)
+        let sel = SelectionOverlay(captureRect: captureRect, parentLayer: parentLayer, pills: pills, lensMarks: lensMarks, scale: scale)
         liveSelection = sel
     }
 

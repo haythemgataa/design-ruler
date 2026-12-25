@@ -1,13 +1,21 @@
 import AppKit
 import QuartzCore
 
-/// The zoom lens on screen: its shadow, the glass, the two groups a tool draws its marks in, and
-/// the zoom's level under it. `OverlayWindow` owns one and moves it with the cursor.
+/// The sides of the lens where a line runs from its middle to the rim.
+package struct RimArms: Equatable {
+    package var left = false, right = false, up = false, down = false
+    package init(left: Bool = false, right: Bool = false, up: Bool = false, down: Bool = false) {
+        (self.left, self.right, self.up, self.down) = (left, right, up, down)
+    }
+}
+
+/// The zoom lens on screen: its shadow, the glass, and the two groups a tool draws its marks in.
+/// `OverlayWindow` owns one, puts it in the window and moves it with the cursor.
 package final class ZoomLens {
-    /// Add this above everything the lens should cover.
     package let root = CALayer()
-    /// A tool's marks over the glass, in white, placed with `Lens.shown`. Clipped to the lens's
-    /// flat middle and blended as one group by difference, so crossing lines don't cancel out.
+    /// A tool's marks over the glass, in white, placed with `Lens.path` (or `shown` and `reach`), so they
+    /// meet the lines outside at the rim. Clipped to the lens and blended as one group by difference,
+    /// so crossing lines don't cancel out.
     package let marks = CALayer()
     /// The same without the blend, for marks that have a color of their own.
     package let colors = CALayer()
@@ -17,19 +25,20 @@ package final class ZoomLens {
     private let plain = CALayer()
     private let plainImage = CALayer()
     private let glass = CALayer()
-    private let labelBackground = CAShapeLayer()
-    private let labelText = CATextLayer()
 
     private var renderer: LensRenderer?
     private var isMakingRenderer = false
     private let screenshot: CGImage?
     private let screenSize: CGSize
     private let scale: CGFloat
-    private var labelShown = ""
-    private var labelTextSize = CGSize.zero
 
-    /// Called when the glass becomes available, to redraw a lens that is already open.
-    package var onReady: (() -> Void)?
+    /// Where the tool's lines run to the rim: the ring of ticks leaves room for them.
+    package var arms = RimArms() {
+        didSet { if arms != oldValue, !root.isHidden { needsDrawing?() } }
+    }
+
+    /// Asks for the lens to be drawn again as it is: the glass became available, or `arms` changed.
+    package var needsDrawing: (() -> Void)?
 
     package init(screenshot: CGImage?, screenSize: CGSize, scale: CGFloat) {
         self.screenshot = screenshot
@@ -46,10 +55,7 @@ package final class ZoomLens {
         plain.addSublayer(plainImage)
         glass.magnificationFilter = .nearest
         marks.compositingFilter = BlendMode.difference
-        labelBackground.fillColor = DesignTokens.Pill.backgroundColor
-        labelText.alignmentMode = .center
-        labelText.truncationMode = .none
-        for layer in [shadow, plain, glass, marks, colors, labelBackground, labelText] {
+        for layer in [shadow, plain, glass, marks, colors] {
             layer.contentsScale = scale
             root.addSublayer(layer)
         }
@@ -68,7 +74,7 @@ package final class ZoomLens {
             guard let self, self.isMakingRenderer else { return }
             self.isMakingRenderer = false
             self.renderer = renderer
-            if renderer != nil { self.onReady?() }
+            if renderer != nil { self.needsDrawing?() }
         }
     }
 
@@ -80,12 +86,11 @@ package final class ZoomLens {
         glass.contents = nil
     }
 
-    /// Show the lens for this frame. `pixel` is the screenshot pixel under the cursor, counted from
-    /// the top left. Call inside `CATransaction.instant`.
-    package func show(_ lens: Lens, pixel: (x: Int, y: Int)) {
+    /// Show the lens for this frame. Call inside `CATransaction.instant`.
+    package func show(_ lens: Lens) {
         let radius = lens.radius
         guard lens.isOpen, radius >= 0.5 else {
-            root.isHidden = true
+            hide()
             return
         }
         root.isHidden = false
@@ -98,7 +103,7 @@ package final class ZoomLens {
         shadow.shadowRadius = (16 + radius * 0.18) / 2
         shadow.shadowOffset = CGSize(width: 0, height: -(6 + radius * 0.06))
 
-        if let renderer, let surface = renderer.draw(lens, pixel: pixel) {
+        if let renderer, let surface = renderer.draw(lens, arms: arms) {
             let side = renderer.side
             glass.frame = CGRect(x: middle.x - side / 2, y: middle.y - side / 2, width: side, height: side)
             glass.contents = surface
@@ -114,47 +119,15 @@ package final class ZoomLens {
             glass.isHidden = true
         }
 
-        // The mark groups cover the flat middle, with the window's own coordinates inside them
-        let flat = max(lens.flatRadius - 1, 0)
+        // The mark groups cover the lens, with the window's own coordinates inside them
         for group in [marks, colors] {
-            group.bounds = CGRect(x: middle.x - flat, y: middle.y - flat, width: flat * 2, height: flat * 2)
+            group.bounds = CGRect(x: middle.x - radius, y: middle.y - radius, width: radius * 2, height: radius * 2)
             group.position = middle
-            group.cornerRadius = flat
+            group.cornerRadius = radius
         }
-
-        layoutLabel(lens)
     }
 
     package func hide() {
         root.isHidden = true
-    }
-
-    /// The zoom under the lens: "×4", "×2.5".
-    private func layoutLabel(_ lens: Lens) {
-        let shownZoom = lens.zoom >= 10 ? lens.zoom.rounded() : (lens.zoom * 10).rounded() / 10
-        let text = shownZoom == shownZoom.rounded() ? "×\(Int(shownZoom))" : "×\(shownZoom)"
-        let opacity = Float(min(max((lens.opening - 0.6) / 0.4, 0), 1))
-        labelBackground.opacity = opacity
-        labelText.opacity = opacity
-        guard opacity > 0 else { return }
-        if text != labelShown {
-            labelShown = text
-            let string = NSAttributedString(string: text, attributes: [
-                .font: PillRenderer.makeDesignFont(size: 11),
-                .foregroundColor: NSColor.white,
-                .kern: DesignTokens.Pill.kerning,
-            ])
-            labelText.string = string
-            labelTextSize = string.size()       // measured once per text: the lens moves far more often than its level changes
-            labelBackground.path = PillRenderer.squirclePath(
-                rect: CGRect(x: 0, y: 0, width: ceil(labelTextSize.width) + 14, height: 18), radius: 6)
-        }
-        let textSize = labelTextSize
-        let size = CGSize(width: ceil(textSize.width) + 14, height: 18)
-        let y = max(lens.middle.y - lens.radius - 14 - size.height / 2, 4)
-        let frame = CGRect(x: (lens.middle.x - size.width / 2).rounded(), y: y.rounded(), width: size.width, height: size.height)
-        labelBackground.frame = frame
-        let textHeight = ceil(textSize.height)
-        labelText.frame = CGRect(x: frame.minX, y: (frame.minY + (size.height - textHeight) / 2).rounded(), width: size.width, height: textHeight)
     }
 }

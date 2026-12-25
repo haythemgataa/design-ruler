@@ -79,14 +79,14 @@ Core (Core/) — GraticuleCore, a local Swift package with no dependencies (open
       │   ├─ Ink.swift                  — what sits on one ground in a capture: its smooth areas, the small marks on them (letters, icons), the mask and the rectangles to fade
       │   ├─ TextFinder.swift           — where the text is on a capture (Vision, in tiles), put together with its ink in the background; the warm-up for app launch
       │   ├─ DirectionalEdges.swift     — EdgeHit + DirectionalEdges models
-      │   ├─ CrosshairView.swift        — 4 lines, cross-feet, W×H pill (via PillRenderer)
+      │   ├─ CrosshairView.swift        — 4 lines, cross-feet, W×H pill (a GlassPill)
       │   ├─ SelectionManager.swift     — drag lifecycle, edge snapping, hover tracking
       │   └─ SelectionOverlay.swift     — selection rendering, snap animation, shake
       ├─ AlignmentGuides/
       │   ├─ AlignmentGuidesCoordinator.swift — open class, OverlayCoordinator subclass
       │   ├─ AlignmentGuidesWindow.swift — OverlayWindow subclass, guide line management
       │   ├─ GuideLineManager.swift     — preview line, placed lines, hover detection
-      │   ├─ GuideLine.swift            — line rendering, position pills (via PillRenderer)
+      │   ├─ GuideLine.swift            — line rendering, the preview's position pill (a GlassPill)
       │   ├─ GuideLineStyle.swift       — 5 color presets (dynamic, red, green, orange, blue)
       │   └─ ColorRingIndicator.swift — the 5 colors as a ring that turns around the cursor, auto-hide
       ├─ Launch/
@@ -94,10 +94,11 @@ Core (Core/) — GraticuleCore, a local Swift package with no dependencies (open
       │   ├─ BarrelLaunch.swift         — Measure: a scale unrolls and slides onto the edges
       │   └─ SnapLaunch.swift           — Alignment Guides: scattered lines snap into the guide
       └─ Rendering/
-          ├─ PillRenderer.swift         — shared pill factories, font, paths, text, shadows
+          ├─ GlassPill.swift            — every pill: Liquid Glass, one plate or two, split and morph
+          ├─ PillRenderer.swift         — the pills' text and font
           ├─ HintBarView.swift          — glass hint bar, slide animation, expand/collapse
           ├─ HintBarContent.swift       — SwiftUI keycap layouts, HintBarTextStyle
-          ├─ ZoomLens.swift             — the lens's layers: shadow, glass, mark groups, the level under it
+          ├─ ZoomLens.swift             — the lens's layers: shadow, glass, mark groups
           ├─ LensRenderer.swift         — the lens's glass, drawn off screen by a Metal shader
           ├─ OverlayStyle.swift         — public: the pill font and guide colors, for the app's pictures of the overlay
           ├─ Easing.swift               — public: phase() and the easing curves
@@ -153,7 +154,7 @@ Scripts (scripts/)
 - CursorManager: centralized state machine using `NSCursor.set()` + `cursorUpdate(with:)`.
 - Global state (color, direction) lives in coordinator subclasses, synced via callbacks.
 - Design tokens: all shared colors, radii, durations, blend mode in `DesignTokens.swift`.
-- Pill rendering: `PillRenderer` provides factories for all pill types (dimension, position, selection).
+- Pills: every one is a `GlassPill` (size, position, action, zoom), with its text from `PillRenderer`.
 - **Callback decoupling**: `MenuBarController` has no coordinator imports — uses
   `onMeasure`/`onAlignmentGuides`/`onSessionEnd` callbacks wired by `AppDelegate`.
 
@@ -492,7 +493,7 @@ corner to the window (through the zoom) and `CrosshairView.update` ends each arm
 middle of that pixel and steps from pixel to pixel; at 1x it stays on the cursor.
 
 ### Tests
-`swift test --package-path Core` (CI runs it). `Tests/GraticuleCoreTests/Support/Scenes.swift`
+`swift test --package-path Core` (CI runs it). Add `-c release` for the same tests in seconds instead of two minutes. `Tests/GraticuleCoreTests/Support/Scenes.swift`
 describes eight scenes (flat cards, borders, cards on a page of the opposite tone, gradients, shadows, bordered cards with shadows, text, marks) with the reading every hover and drag
 should give with Count 1px Borders on and off. Each scene is read drawn in code at 2x and 1x, dithered in code, and from
 two captures of a MacBook Pro's display (`Fixtures/`: the scene in a web view, and drawn by an AppKit
@@ -533,8 +534,8 @@ Dark backgrounds get bright lines, bright backgrounds get dark lines.
 lineLayer.compositingFilter = BlendMode.difference  // from DesignTokens.swift
 ```
 
-The W×H pill and hint bar use normal blend with a dark background so
-text stays readable.
+The pills and the hint bar are Liquid Glass, not blended. The pills' is clear with a dark tint, so their
+white text reads on any page.
 
 The arms stop 5pt from the cursor, with a 1pt dot on it, so the pixel it points at stays visible.
 The lines path always has the same elements (an edge inside the gap leaves an empty arm), because
@@ -544,6 +545,10 @@ Two difference-blended lines on top of each other invert twice and vanish. Whate
 crosshair or a guide has to stay off their lines or stand in for them (the launch animations, the
 preview line hidden under a guide just placed). A group with one difference filter is composited
 first, so lines crossing inside it don't cancel out.
+
+A blended layer has to be a direct sublayer of a view's own layer. AppKit lets blends through those; a
+plain `CALayer` is a group of its own, and what's inside it only blends with what's inside it: the
+selections' outlines stayed white on white while they had a layer to themselves.
 
 Red means "remove" (hovered selections and guides) and is one of the guide colors, so the overlay
 uses no red accent, although the app icon has a red hairline.
@@ -557,7 +562,10 @@ under it. Nothing else on screen scales or pans, so a point of the window is alw
 of the capture, at any zoom. Both tools get it from `OverlayWindow`.
 
 ### Input
-- **Scroll** (a wheel or two fingers) and **pinch** zoom smoothly, anywhere from 1x to 16x.
+- **Scroll** (a wheel or two fingers) and **pinch** zoom smoothly from 2x to 16x. The lens never stays
+  between 1x and 2x: from 1x they open it straight to 2x, and scrolling out from 2x closes it, each
+  after 0.15 doublings that way (`openingEffort`: 25 points scrolled, or one wheel notch), so a stray
+  touch does neither. A new gesture starts that count over (`ZoomControl.startGesture`).
   `scrollWheel` adds 0.006 doublings per point scrolled (a wheel notch is a quarter doubling),
   `magnify` adds `log2(1 + magnification)`.
 - **Z** steps to the next whole doubling (2x, 4x, 8x, 16x) and back to 1x after the highest. It is
@@ -573,16 +581,20 @@ Every frame redraws the glass, so the window keeps changing for as long as it ru
 Reduce Motion jumps straight there.
 
 ### The Lens (`Lens`)
-A value for one frame: `zoom`, `focus` (the middle of the pixel under the cursor: the point it
-enlarges around) and `middle` (where the lens's own middle is on screen: a corner of that pixel).
-- `shown(_:)` maps a window point to where it shows in the lens: `middle + (point − focus) × zoom`.
-  Everything a tool draws in the lens goes through it.
-- The diameter opens to 320pt over the first doubling (eased) and grows 100pt with every further
-  one: 420 at 4x, 520 at 8x, 620 at 16x.
+A value for one frame: `zoom`, `focus` (the point it enlarges around: the middle of the pixel under
+the cursor, or for a guide the pixel boundary it is on) and `middle` (where the lens's own middle is on
+screen: a corner of that pixel).
+- `shown(_:)` maps a window point to where it shows in the flat middle: `middle + (point − focus) × zoom`.
+- `path(from:to:)` is a line of the window as it crosses the whole lens, and `reach(of:)` how far out
+  the end of a crosshair arm shows. Everything a tool draws in the lens goes through these (see Lines
+  in the Lens).
+- The diameter opens to 440pt over the first doubling (eased) and grows 60pt with every further
+  one: 500 at 4x, 560 at 8x, 620 at 16x.
 - `flatRadius` is 75% of the radius: the flat middle, where pixels are exactly where they show.
 - `LensLook` holds the look's numbers, as settled in a browser prototype. Settle changes there first.
-- `aimLens(at:)` puts the lens on a screenshot pixel on every mouse move, before the subclass
-  handles the move; the lens is drawn after. Measure aims it again at the pixel its detector read
+- `aimLens(at:)` puts the lens on a spot of the screenshot on every mouse move, before the subclass
+  handles the move; the lens is drawn after. The spot is `lensSpot(for:)`: the cursor's pixel, which
+  Guides overrides to center the lens on its guide. Measure aims it again at the pixel its detector read
   (`edges.origin`), so the lens and the reading can't be a pixel apart.
 
 ### The Glass (`LensRenderer`)
@@ -608,30 +620,48 @@ turns 45° per doubling, like a focus ring.
 - One draw takes about 0.3ms. `draw` waits for it, so the picture and the layers change together.
 
 ### Layers (`ZoomLens`)
-`root` holds, bottom to top: the shadow, the plain fallback, the glass, two mark groups, and the
-zoom's level under the lens ("×4", "×2.8"). Each tool adds `root` above everything the lens should
-cover, and moves what must stay readable out from under it:
-- **Measure**: in the crosshair view, over the crosshair and the selections, under the size pill,
-  which sits off the lens's lower right while it is open.
-- **Alignment Guides**: in a view of its own over every guide and pill. The preview's pill sits
-  past the lens and its level, along the line.
+`root` holds, bottom to top: the shadow, the plain fallback, the glass and two mark groups.
+`OverlayWindow.addLens(to:)` puts it over every view added before; a tool moves what must stay readable
+out from under it:
+- **Measure**: over the crosshair, the selections and their sizes, under the crosshair's own size, which
+  sits off the lens's lower right while it is open.
+- **Alignment Guides**: over every guide and the preview's pill, which sits past the lens, along the line.
+
+The zoom is told in the tool's pill, on a plate in front of W and H (or X, Y): three digits always, "2.00",
+"16.0", so nothing changes width. `Lens.toldZoom` has it from the moment the lens opens until it starts to
+close. While the pill is hidden (a drag, a hovered selection) or red ("Remove"), the zoom isn't told.
 
 The mark groups (`marks`, blended by difference as one group, and `colors`, unblended) are clipped
-to the flat middle and use the window's coordinates. Tools draw in them through `Lens.shown`:
+to the lens and use the window's coordinates. Tools draw in them:
 - Measure: the crosshair on the middle of the measured pixel with its arms on the enlarged edges
   (green end marks in `colors`), every selection's outline, and a grid of points.
 - Guides: every guide and the preview line.
 
-An edge or a line outside the flat middle gets no mark in the lens: in the curved edge a pixel isn't
-where it shows.
+### Lines in the Lens (`LensLines`)
+Every line runs from rim to rim and meets itself outside. In the flat middle it is exactly on the
+enlarged picture. From there to the rim it comes back to its real place on screen, so a guide off the
+middle bows out around it like a meridian on a globe.
+- Lines don't follow the picture through the curved edge: the glass turns that around at 0.85 of the
+  radius and shows it again, mirrored, and lines drawn that way curl up into loops (tried).
+- `LensLines.place(shownAt:)` is the curve (a cubic from the flat middle to the rim), `shown` its inverse.
+- An edge gets its end mark only where the lens shows it, in the flat middle (`Lens.reach`). In the curved
+  edge a mark points at nothing. An arm to an edge that isn't shown runs to the rim, and the line outside
+  carries on if the edge is out there. A selection's sides stop the same way (`Lens.shownPart`).
+  With the lens open the lines outside start from its middle, not from the cursor (up to half a point
+  off), so the two meet.
+- Guides sit on pixel boundaries (`AlignmentGuidesWindow.capturePoint`), at 1x too, and the lens is
+  centered on the preview's. Placed anywhere in a pixel, the line drew soft and was up to 4 points off
+  the middle at 16x.
+- A line on an axis would cancel out the tick at the rim (both invert what's under them): tools say
+  where theirs run (`ZoomLens.arms`) and the shader leaves those ticks out.
 
 The grid is one square per point, the unit sizes are shown in (two screenshot pixels on a Retina
 display), on the screen's own point boundaries. It comes in between 4x and 8x and fades toward the
 edge of the flat middle.
 
 ### Hooks and Reset
-- `lensDidChange()` runs on every frame of a zoom change, after the lens is redrawn: subclasses
-  redraw what they show in the lens and move what it would cover.
+- `lensDidChange()` runs on every frame of a zoom change, before the lens is redrawn: subclasses
+  redraw what they show in the lens, say where their lines run (`arms`), and move what it would cover.
 - `trackCursor(to:)` keeps the lens on the cursor for events that aren't plain moves (Measure's
   clicks and drags: the lens follows a drag and shows its corner enlarged).
 - `resetZoom()` closes the lens at once and lets go of the glass. `OverlayCoordinator` calls it on
@@ -639,9 +669,8 @@ edge of the flat middle.
 - The hint bar's Z keycap flashes the zoom a Z press asked for (`flashZoom`).
 
 ### What the Lens Hides
-On the cursor it covers a ring of the page that it doesn't show: at 4x, what lies between 39pt
-(what the flat middle reaches) and 210pt (its radius) from the cursor. W × H still reads right, and
-the arms outside the lens still run to their edges.
+On the cursor it covers a ring of the page that it doesn't show: at 4x, what lies between 47pt
+(what the flat middle reaches) and 250pt (its radius) from the cursor. W × H still reads right.
 
 ### Left Over
 Alignment Guides still passes a `ZoomState` through its line code, always 1x with no pan
@@ -657,9 +686,10 @@ Alignment Guides still passes a `ZoomState` through its line code, always 1x wit
 - `CATransaction.animated(duration:) { }` for animated transitions
 - `contentsScale = backingScaleFactor` on ALL layers for Retina sharpness
 - Lines + feet in one `CATransaction.instant` block
-- Pill in a separate block (animated on flip via `CATransaction.animated`, instant otherwise)
-- Pill bg layers: use `frame` + local-origin `path` so `frame` animates
-  on flip (absolute-coordinate paths morph instead of sliding)
+- Pills are glass views, moved by their layer, never by their frame (`GlassPill.move`): at 70 moves a
+  second a view's frame costs 10 to 15% of a CPU, its layer under 3%
+- Compare the cost of a mouse move by instructions (`proc_pid_rusage`, `ri_instructions`), not CPU
+  percent: work this light moves between fast and slow cores, and the same build read 1.2% and 5.9%
 - Raw `CATransaction.begin()`/`commit()` only for blocks needing `setCompletionBlock`
 
 ### Wrapper Layer Pattern for Shadows
@@ -760,7 +790,9 @@ UserDefaults via `AppPreferences`:
 - **Drag**: select region with snap-to-edges; the snap follows Count 1px Borders like a hover does.
   A drag under 4x4pt is dropped; one with no object inside shakes. The zoom lens follows the drag.
   Text and icons are objects to a drag: around a paragraph it snaps to the paragraph
-- **Hover selection**: pointing hand cursor, click to remove
+- **Selection's size**: W and H in the middle of the selection, below it (above near the bottom of the
+  screen) if there's no room inside
+- **Hover selection**: pointing hand cursor, the two plates flow into a red "Clear", click to remove
 - **Scroll, pinch or Z**: zoom, a lens on the cursor up to 16x. The crosshair shows again inside
   it, and the size sits beside it. Text isn't faded in the lens: it shows the screenshot's pixels
 - **ESC**: exits silently, restores the cursor, closes the lens
@@ -784,7 +816,7 @@ UserDefaults via `AppPreferences`:
 ### Shared
 - Multi-monitor: one window per screen, mouse enter/exit activates
 - Zoom: a lens per window, closed when the cursor leaves that screen
-- Zoom feedback: the level under the lens; the hint bar's Z keycap flashes it on a Z press
+- Zoom feedback: a plate in front of the pill; the hint bar's Z keycap flashes it on a Z press
 - Hint bar: expanded → collapsed after 3s, bottom ↔ top slide
 - 10-minute inactivity watchdog auto-exits
 - SIGTERM during a session restores the cursor, then quits the app. `handleExit()` restores `SIG_DFL` so the app is killable between sessions
@@ -796,12 +828,22 @@ UserDefaults via `AppPreferences`:
 
 All animations use Core Animation (GPU-composited, ~0 CPU cost).
 
-### Pill Position Swap (CrosshairView)
-When the pill flips sides (right↔left near screen edge, above↔below near
-top), the translation animates 0.15s easeOut instead of jumping instantly.
-Implemented by splitting `update()` into two CATransaction blocks: lines/feet
-always instant, pill conditionally animated when flip detected via
-`pillIsOnLeft`/`pillIsBelow` state booleans.
+### Glass Pills (GlassPill)
+Every pill is an `NSGlassEffectContainerView` with three `NSGlassEffectView` plates, one per `Slot`: the zoom
+(only while the lens is open), the main thing (W, X, "Clear") and H, 2pt apart. A plate the pill has no use
+for lies under the main one while it morphs, and is hidden at rest.
+- **Split** (`split`, `glassSplit` 0.55s): one round drop stretches, necks and parts into the plates, which
+  swing 10pt apart, then settle. The text comes in once there is room. The launch animations bring their
+  pill in this way, a selection its size, and the color ring's end the position pill. A single plate just
+  grows out of the drop.
+- **Morph** (`show(_:morphs:anchor:)`, `glassMorph` 0.32s), when the pill gets other plates: the zoom parts
+  from the front as the lens opens and flows back in as it closes, with W and H readable all the way
+  (`keepsText`); a selection's two plates flow into one red "Clear" and back.
+- Plates join while they are within the container's `spacing`: 16 while they morph, 0 from the widest point
+  of the swing on, or they would neck again as they come back to 2pt.
+- The frames are set on every frame of a display link: glass takes no Core Animation keyframes.
+- Flipping to the cursor's other side near a screen edge slides the pill there (0.15s, `move(glides:)`).
+- With Reduce Motion pills just appear.
 
 ### Hint Bar Slide (HintBarView)
 Two-phase `CAAnimationGroup` on `position.y`: slide-out (0.1s easeOut) then
@@ -820,7 +862,7 @@ Both use `OverlayWindow`'s `cursorUpdate(with:)` override to maintain cursor
 state against system resets.
 
 ### Crosshair Reveal (CrosshairView)
-`reveal(over:)` grows the arms and their end marks out of the center and fades the pill in (0.15s).
+`reveal(over:)` grows the arms and their end marks out of the center and splits the pill out of a drop.
 The launch animation calls it; with Reduce Motion it runs at once. A mouse move on the way completes
 the arms.
 
@@ -844,7 +886,7 @@ color around it.
 
 ### Selection Snap (SelectionOverlay)
 When a drag-to-select snaps to a detected edge, the selection boundary
-animates to the snapped position.
+animates to the snapped position, and its size splits out of a drop in its middle.
 
 ### Selection Shake (SelectionOverlay)
 When the snap finds no object inside the drag, a shake animation provides
@@ -1447,6 +1489,9 @@ Bugs encountered and fixed — avoid re-introducing these:
   level of triangular noise, which matches the display (a flat 204 comes back 203 or 205 one time in
   eight each).
 
+- **Moving a view by its layer's transform**: AppKit resets it whenever it lays the view out, so the pill
+  jumped to the window's corner. `GlassPill` has a backing layer of its own class that keeps the offset.
+
 - **Activating the window that's already active**: opening an overlay under the cursor also sends
   `mouseEntered`, and the coordinators ran `activate()` for it, which shows the crosshair or preview line.
   Harmless until a launch animation needed them hidden. `activateWindow` overrides return early when the
@@ -1689,7 +1734,8 @@ Bugs encountered and fixed — avoid re-introducing these:
   boxes reads the gap, no ticks; a divider (a header's bottom line, a sidebar's edge, a table's
   grid line) gets no tick
 - [ ] Count 1px Borders off: no ticks anywhere, a bordered box reads its inside
-- [ ] Scrolling (wheel and two fingers) and pinching zoom smoothly between 1x and 16x; Z steps
+- [ ] Scrolling (wheel and two fingers) and pinching open the lens straight to 2x, zoom smoothly up to
+  16x, and close it from 2x: never anything in between, and a light touch does neither; Z steps
   2x, 4x, 8x, 16x and back to 1x
 - [ ] The lens opens out of the cursor, grows with the zoom, and its ticks turn with it; it closes
   back into the cursor
@@ -1699,6 +1745,10 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] W×H is the same at every zoom, and sits off the lens's lower right while it is open
 - [ ] In the lens the crosshair is on the middle of the measured pixel and its end marks sit
   exactly on the enlarged edges, wherever the cursor is on that pixel
+- [ ] In the lens the arms reach the rim and meet the lines outside, with no gap, step or missing tick;
+  end marks show only on edges the lens shows, never in its curved edge
+- [ ] A selection's outline is black on light and white on dark, while dragging, after the snap and after a
+  hover; its size splits out of a drop inside it, or below a small one; hovering turns it into "Clear"
 - [ ] The grid shows one square per point, comes in between 4x and 8x, and fades toward the edge
 - [ ] Arrow keys still move the arms while zoomed, inside the lens and outside it
 - [ ] Drag-to-select and hover-to-remove work while zoomed; the lens follows the drag and shows the
@@ -1718,13 +1768,15 @@ Bugs encountered and fixed — avoid re-introducing these:
 - [ ] A click grows the guide out of the cursor (dynamic color included: no blink); clicking a hovered
   guide opens it at the click, both halves run off the screen
 - [ ] Zooming opens the lens; every guide and the preview line show inside it on the same pixels
-- [ ] The position pill stays readable past the lens
+- [ ] The guide on the cursor runs straight through the lens; the others bow out around the middle and meet
+  themselves at the rim, at every zoom
+- [ ] The position pill stays readable past the lens, and over guides placed earlier
 - [ ] ESC exits silently
 
 ### Shared
 - [ ] Multi-monitor: windows on all screens, cursor activates correct one
 - [ ] Zoom is per-screen; leaving a screen closes that window's lens
-- [ ] The zoom's level shows under the lens; the hint bar's Z keycap flashes it on each Z press
+- [ ] The hint bar's Z keycap flashes the zoom on each Z press
 - [ ] Nothing outside the lens scales or moves when zooming
 - [ ] Hint bar expanded → collapsed after 3s: the glass morphs from one bar into two, with the tool's
   own keycaps (arrows, Shift and T for Measure, Tab and Space for Alignment Guides); the T keycap
@@ -1742,6 +1794,10 @@ Bugs encountered and fixed — avoid re-introducing these:
   shows its Screen Recording page
 - [ ] Measure opens on the real W × H under the cursor, without moving the mouse
 - [ ] Pill animates smoothly when flipping sides near edges
+- [ ] Opening the lens parts a third plate from the front of the pill, "× 2.00", before W and H (X or Y in
+  Guides); it always has three digits, follows a scroll, and flows back in as the lens closes
+- [ ] On launch the size pill grows out of a drop and parts into W and H with a neck between them, with no
+  pop at the end; white text reads on white, black and colored pages
 - [ ] Hint bar slides (not jumps) when swapping top/bottom
 - [ ] Measure opens with Barrel: the ends of the scale land on the crosshair's end marks; labels match
   the distances. Alignment Guides opens with Snap: no blink or jump when the pieces become the line

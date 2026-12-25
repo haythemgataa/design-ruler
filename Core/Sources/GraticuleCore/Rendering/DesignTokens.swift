@@ -1,3 +1,4 @@
+import AppKit
 import QuartzCore
 
 /// Centralized design constants shared across all overlay views.
@@ -9,19 +10,12 @@ package enum DesignTokens {
     package enum Pill {
         package static let height: CGFloat = 24
         package static let cornerRadius: CGFloat = 8
-        package static let innerCornerRadius: CGFloat = 4
         package static let sectionGap: CGFloat = 2
-        package static let backgroundColor: CGColor = CGColor(gray: 0, alpha: 0.8)
+        /// The glass is clear, so the tint is what makes it dark enough for white text on a white page.
+        package static let glassTint = NSColor(white: 0, alpha: 0.75)
+        package static let glassRed = NSColor(srgbRed: 0.9, green: 0.15, blue: 0.15, alpha: 0.8)
         package static let kerning: CGFloat = -0.36
-    }
-
-    // MARK: - Shadow
-
-    package enum Shadow {
-        package static let color: CGColor = CGColor(gray: 0, alpha: 0.3)
-        package static let offset: CGSize = CGSize(width: 0, height: -1)
-        package static let radius: CGFloat = 3
-        package static let opacity: Float = 1.0
+        package static let labelGap: CGFloat = 4             // between a value and its letter
     }
 
     // MARK: - Colors
@@ -29,8 +23,6 @@ package enum DesignTokens {
     package enum Color {
         package static let hoverRed: CGColor = CGColor(srgbRed: 1.0, green: 0.35, blue: 0.35, alpha: 1.0)
         package static let hoverRedFill: CGColor = CGColor(srgbRed: 1.0, green: 0.35, blue: 0.35, alpha: 0.06)
-        package static let hoverRedPillBg: CGColor = CGColor(srgbRed: 0.85, green: 0.2, blue: 0.2, alpha: 0.85)
-        package static let removePillBg: CGColor = CGColor(srgbRed: 1.0, green: 0.35, blue: 0.35, alpha: 0.9)
     }
 
     // MARK: - Animation durations (named speed tiers)
@@ -44,6 +36,8 @@ package enum DesignTokens {
         package static let edgeGlide: CFTimeInterval = 0.12   // crosshair arm to the next edge (arrow keys)
         package static let guideDraw: CFTimeInterval = 0.32   // a placed guide growing out of the click
         package static let guidePart: CFTimeInterval = 0.22   // a removed guide opening at the click
+        package static let glassSplit: CFTimeInterval = 0.55  // a pill parting out of a drop
+        package static let glassMorph: CFTimeInterval = 0.32  // a pill flowing into another shape
     }
 }
 

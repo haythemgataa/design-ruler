@@ -53,12 +53,18 @@ package final class GuideLineManager {
         self.lensColors = lensColors
     }
 
+    /// Whether a guide runs through the cursor: the preview, or the one just placed over it.
+    package var hasLineOnCursor: Bool {
+        isActive && (previewLine.isLineVisible || (isPreviewCovered && hoveredLine == nil))
+    }
+
     /// Redraw the guides inside the lens, enlarged, and keep the preview's pill clear of it.
     /// Called whenever the lens moves or zooms, or a guide changes.
     package func showInLens(_ lens: Lens) {
         let wasOpen = self.lens.isOpen
         self.lens = lens
-        previewLine.pillClearance = lens.isOpen ? lens.radius + 26 : 0      // past the glass and the zoom's label under it
+        previewLine.pillClearance = lens.isOpen ? lens.radius : 0
+        previewLine.toldZoom = lens.toldZoom
         guard lens.isOpen || wasOpen else { return }
 
         // One path per look: each color, and the red dashes of a guide about to be removed
@@ -68,14 +74,11 @@ package final class GuideLineManager {
             if paths[key] == nil {
                 paths[key] = (CGMutablePath(), removing ? DesignTokens.Color.hoverRed : style.color, !removing && style.useDifferenceBlend, removing)
             }
-            let flat = lens.flatRadius
-            if direction == .vertical {
-                let x = lens.shown(x: position)
-                paths[key]?.path.move(to: CGPoint(x: x, y: lens.middle.y - flat)); paths[key]?.path.addLine(to: CGPoint(x: x, y: lens.middle.y + flat))
-            } else {
-                let y = lens.shown(y: position)
-                paths[key]?.path.move(to: CGPoint(x: lens.middle.x - flat, y: y)); paths[key]?.path.addLine(to: CGPoint(x: lens.middle.x + flat, y: y))
-            }
+            // Far enough both ways to cross the whole lens
+            let reach = lens.radius, middle = lens.middle
+            paths[key]?.path.addPath(direction == .vertical
+                ? lens.path(from: CGPoint(x: position, y: middle.y - reach), to: CGPoint(x: position, y: middle.y + reach))
+                : lens.path(from: CGPoint(x: middle.x - reach, y: position), to: CGPoint(x: middle.x + reach, y: position)))
         }
         if lens.isOpen {
             for line in placedLines { add(line.direction, line.capturePosition, line.style, removing: line.isHovered) }
@@ -102,7 +105,8 @@ package final class GuideLineManager {
         }
     }
 
-    package init(parentLayer: CALayer, scale: CGFloat, screenSize: CGSize) {
+    /// `pill` is for the preview's position; the window puts it over the guides.
+    package init(parentLayer: CALayer, pill: GlassPill, scale: CGFloat, screenSize: CGSize) {
         self.parentLayer = parentLayer
         self.scale = scale
         self.screenSize = screenSize
@@ -112,7 +116,7 @@ package final class GuideLineManager {
             direction: .vertical,
             position: 0,
             style: .dynamic,
-            isPreview: true,
+            pill: pill,
             parentLayer: parentLayer,
             scale: scale
         )
@@ -135,6 +139,8 @@ package final class GuideLineManager {
         currentPosition = position
         currentCursorAlongAxis = cursorAlongAxis
         uncoverPreview()
+        // The launch animation hasn't got to the pill yet, or the color ring has its place
+        previewLine.holdsPill = isPillHeld || (colorIndicator?.isVisible == true && !previewLine.isInRemoveMode)
 
         previewLine.update(
             capturePosition: position,
@@ -147,11 +153,6 @@ package final class GuideLineManager {
 
         // Follow cursor with color indicator (window-space)
         colorIndicator?.place(at: windowPoint, direction: currentDirection, screenSize: screenSize)
-
-        // Hide pill when color indicator is showing, or the launch animation hasn't got to it yet
-        if isPillHeld || (colorIndicator?.isVisible == true && !previewLine.isInRemoveMode) {
-            previewLine.hidePill()
-        }
     }
 
     /// Place a guide line at the current preview position. It grows out of the click.
@@ -160,7 +161,7 @@ package final class GuideLineManager {
             direction: currentDirection,
             position: currentPosition,
             style: currentStyle,
-            isPreview: false,
+            pill: nil,
             parentLayer: parentLayer,
             scale: scale
         )
@@ -338,7 +339,7 @@ package final class GuideLineManager {
 
     package func showPillAfterLaunch() {
         isPillHeld = false
-        previewLine.fadeInPill()
+        previewLine.bringPillIn()
     }
 
     package func showLineAfterLaunch() {
@@ -372,6 +373,7 @@ package final class GuideLineManager {
             style: currentStyle,
             zoomState: zoomState
         )
+        previewLine.bringPillIn()
     }
 
     private var currentCapturePoint: NSPoint {

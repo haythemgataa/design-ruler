@@ -22,12 +22,10 @@ package class OverlayWindow: NSWindow, OverlayWindowProtocol {
     package var contentLayer: CALayer?
 
     // Zoom (per window)
-    /// The lens as it shows now: closed at 1x, and always on the pixel under the cursor.
+    /// The lens as it shows now: closed at 1x, and always on the cursor's pixel (or guide).
     package private(set) var lens = Lens()
-    /// The lens's layers, once `setupLens` has made them.
+    /// The lens's layers, once `addLens` has made them.
     package private(set) var zoomLens: ZoomLens?
-    /// The screenshot pixel the lens is on, counted from the top left.
-    private var lensPixel = (x: 0, y: 0)
     private var zoomControl = ZoomControl()
     private var zoomLink: CADisplayLink?
     private var lastZoomFrame: CFTimeInterval = 0
@@ -158,12 +156,17 @@ package class OverlayWindow: NSWindow, OverlayWindowProtocol {
 
     // MARK: - Zoom Lens
 
-    /// Make the lens's layers. Subclasses call this during setupViews and add the lens's `root`
-    /// above everything the lens should cover.
-    package func setupLens(screenshot: CGImage?, screenSize: CGSize) -> ZoomLens {
-        let made = ZoomLens(screenshot: screenshot, screenSize: screenSize, scale: backingScaleFactor)
-        made.onReady = { [weak self] in self?.drawLens() }
+    /// Make the lens and put it in `container`, over every view the subclass has added so far:
+    /// what the lens should cover goes in before it, what should stay readable after.
+    package func addLens(to container: NSView, screenshot: CGImage?) -> ZoomLens {
+        let size = screenBounds.size
+        let made = ZoomLens(screenshot: screenshot, screenSize: size, scale: backingScaleFactor)
+        made.needsDrawing = { [weak self] in self?.drawLens() }
         zoomLens = made
+        let view = NSView(frame: NSRect(origin: .zero, size: size))
+        view.wantsLayer = true
+        view.layer?.addSublayer(made.root)
+        container.addSubview(view)
         return made
     }
 
@@ -175,18 +178,19 @@ package class OverlayWindow: NSWindow, OverlayWindowProtocol {
                 min(max(Int((screenBounds.height - windowPoint.y) * scale), 0), down - 1))
     }
 
-    /// Put the lens on a screenshot pixel. Called with the cursor's pixel on every mouse move;
-    /// Measure calls it again with the pixel its detector read, so the two can never differ.
-    /// Only moves the model: the lens is drawn once the move has been handled.
-    package func aimLens(at pixel: (x: Int, y: Int)) {
-        lensPixel = pixel
-        lens = Lens(zoom: lens.zoom, pixel: pixel, screenHeight: screenBounds.height, scale: backingScaleFactor)
+    /// Put the lens on a spot of the screenshot, counted in its pixels from the top left. Called with
+    /// `lensSpot` on every mouse move; Measure calls it again with the pixel its detector read, so the
+    /// two can never differ. Only moves the model: the lens is drawn once the move has been handled.
+    package func aimLens(at spot: CGPoint) {
+        let isClosing = lens.isClosing
+        lens = Lens(zoom: lens.zoom, spot: spot, screenHeight: screenBounds.height, scale: backingScaleFactor)
+        lens.isClosing = isClosing
     }
 
     /// Draw the lens where the model says it is.
     private func drawLens() {
         guard let zoomLens else { return }
-        CATransaction.instant { zoomLens.show(lens, pixel: lensPixel) }
+        CATransaction.instant { zoomLens.show(lens) }
     }
 
     /// Change the zoom asked for, and ease the lens toward it frame by frame.
@@ -207,8 +211,9 @@ package class OverlayWindow: NSWindow, OverlayWindowProtocol {
         lastZoomFrame = link.timestamp
         let time = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : LensLook.zoomTime
         lens.zoom = zoomControl.eased(from: lens.zoom, after: elapsed, time: time)
-        drawLens()
+        lens.isClosing = zoomControl.target == 1
         lensDidChange()
+        drawLens()
         if lens.zoom == zoomControl.target {
             link.isPaused = true
             lastZoomFrame = 0
@@ -225,13 +230,14 @@ package class OverlayWindow: NSWindow, OverlayWindowProtocol {
         defer { zoomLens?.releaseGlass() }
         guard lens.isOpen else { return }
         lens.zoom = 1
-        drawLens()
         lensDidChange()
+        drawLens()
     }
 
     override package func scrollWheel(with event: NSEvent) {
         onActivity?()
         finishLaunch()
+        if event.phase == .began { zoomControl.startGesture() }
         // A trackpad reports points scrolled, a wheel reports notches
         let steps = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.006 : min(max(event.scrollingDeltaY * 0.25, -1), 1)
         if steps != 0 { zoom { $0.nudge(by: steps) } }
@@ -240,6 +246,7 @@ package class OverlayWindow: NSWindow, OverlayWindowProtocol {
     override package func magnify(with event: NSEvent) {
         onActivity?()
         finishLaunch()
+        if event.phase == .began { zoomControl.startGesture() }
         zoom { $0.nudge(by: log2(max(1 + event.magnification, 0.1))) }
     }
 
@@ -269,7 +276,7 @@ package class OverlayWindow: NSWindow, OverlayWindowProtocol {
         lastCursorPosition = windowPoint
 
         // Aim the lens BEFORE the subclass draws what it shows inside it, and draw it after
-        aimLens(at: pixel(at: windowPoint))
+        aimLens(at: lensSpot(for: windowPoint))
         launch?.cursorMoved(to: windowPoint)
         handleMouseMoved(to: windowPoint)
         if lens.isOpen { drawLens() }
@@ -321,7 +328,7 @@ package class OverlayWindow: NSWindow, OverlayWindowProtocol {
     /// and keep the lens on it.
     package func trackCursor(to windowPoint: NSPoint) {
         lastCursorPosition = windowPoint
-        aimLens(at: pixel(at: windowPoint))
+        aimLens(at: lensSpot(for: windowPoint))
         if lens.isOpen { drawLens() }
     }
 
@@ -363,7 +370,14 @@ package class OverlayWindow: NSWindow, OverlayWindowProtocol {
         // Subclasses override for command-specific deactivation
     }
 
-    /// Called on every frame of a zoom change, after the lens is redrawn. Subclasses override to
+    /// The spot of the screenshot the lens goes on with the cursor at `windowPoint`, in its pixels from
+    /// the top left: the middle of the pixel under it. Guides override to center it on their line.
+    package func lensSpot(for windowPoint: NSPoint) -> CGPoint {
+        let under = pixel(at: windowPoint)
+        return CGPoint(x: CGFloat(under.x) + 0.5, y: CGFloat(under.y) + 0.5)
+    }
+
+    /// Called on every frame of a zoom change, before the lens is redrawn. Subclasses override to
     /// redraw what they show inside the lens and move what the lens would cover.
     package func lensDidChange() {
         // Subclasses override for what they draw in and around the lens

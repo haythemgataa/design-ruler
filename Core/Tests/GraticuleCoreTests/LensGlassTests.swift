@@ -28,7 +28,7 @@ final class LensGlassTests: XCTestCase {
         // On the solid button's top-right corner: pixel (247, 304) is the button's last column and
         // first row, so one pixel right or up is the white card
         let lens = Lens(zoom: 4, pixel: (247, 304), screenHeight: Scene.cards.size.height, scale: 2)
-        let surface = try XCTUnwrap(glass.draw(lens, pixel: (247, 304)))
+        let surface = try XCTUnwrap(glass.draw(lens))
         let middle = glass.pixelSide / 2
         let blue: [UInt8] = [237, 122, 64, 255], white: [UInt8] = [255, 255, 255, 255]
 
@@ -56,7 +56,7 @@ final class LensGlassTests: XCTestCase {
         for step in 0..<60 {
             let lens = Lens(zoom: 16, pixel: (200 + step, 300), screenHeight: Scene.cards.size.height, scale: 2)
             let start = CFAbsoluteTimeGetCurrent()
-            XCTAssertNotNil(glass.draw(lens, pixel: (200 + step, 300)))
+            XCTAssertNotNil(glass.draw(lens))
             if step > 0 { slowest = max(slowest, CFAbsoluteTimeGetCurrent() - start) }
         }
         XCTAssertLessThan(slowest, 0.008, "a draw at the largest size took \(slowest * 1000) ms")

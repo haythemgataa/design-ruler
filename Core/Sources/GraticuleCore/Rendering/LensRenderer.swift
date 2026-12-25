@@ -23,6 +23,7 @@ package final class LensRenderer {
         float2 pageSize; float2 focus; float2 canvas;
         float radius; float zoom; float flat; float bend; float fringe; float depth;
         float ticks; float tickLength; float turn; float scale;
+        float4 arms;
     };
     struct Vertex { float4 position [[position]]; };
     vertex Vertex lensVertex(uint id [[vertex_id]]) {
@@ -64,6 +65,14 @@ package final class LensRenderer {
             float outer = u.radius - 3.0 * u.scale;
             float along = step(outer - length, d) * step(d, outer);
             float tick = (1.0 - smoothstep(0.5 * u.scale - 0.5, 0.5 * u.scale + 0.5, off)) * along;
+            // A line that runs to the rim (right, down, left, up) takes the place of the tick there:
+            // on top of each other the two would cancel out
+            float at = index * per - u.turn;
+            for (int k = 0; k < 4; k++) {
+                float apart = at - float(k) * 1.5707963;
+                apart = abs(atan2(sin(apart), cos(apart)));
+                tick *= mix(1.0, smoothstep(0.25 * per, 0.6 * per, apart), u.arms[k]);
+            }
             color = mix(color, float3(1.0) - color, tick * 0.8);
         }
         float alpha = 1.0 - smoothstep(u.radius - 1.0, u.radius, d);
@@ -76,6 +85,7 @@ package final class LensRenderer {
         var pageSize: SIMD2<Float>, focus: SIMD2<Float>, canvas: SIMD2<Float>
         var radius: Float, zoom: Float, flat: Float, bend: Float, fringe: Float, depth: Float
         var ticks: Float, tickLength: Float, turn: Float, scale: Float
+        var arms: SIMD4<Float>
     }
 
     /// What every renderer shares. Compiling the shader takes about 160ms, so it happens once, off
@@ -191,10 +201,10 @@ package final class LensRenderer {
         return texture
     }
 
-    /// Draw the glass for `lens` around the screenshot pixel `pixel` (counted from the top left),
-    /// and return the surface to show. The lens's middle is the middle of the surface.
+    /// Draw the glass for `lens` and return the surface to show. The lens's middle is the middle of
+    /// the surface. `arms` says where a line runs to the rim, to leave the tick out there.
     /// Takes about 0.3ms; it waits for the GPU so the picture and the layers around it change together.
-    package func draw(_ lens: Lens, pixel: (x: Int, y: Int)) -> IOSurface? {
+    package func draw(_ lens: Lens, arms: RimArms = RimArms()) -> IOSurface? {
         shown = (shown + 1) % targets.count
         let target = targets[shown]
         let pass = MTLRenderPassDescriptor()
@@ -209,11 +219,14 @@ package final class LensRenderer {
 
         var uniforms = Uniforms(
             pageSize: SIMD2(Float(page.width), Float(page.height)),
-            focus: SIMD2(Float(pixel.x) + 0.5, Float(pixel.y) + 0.5),
+            // Counted from the top left, in screenshot pixels: whole or half, so exact in a Float
+            focus: SIMD2(Float((lens.focus.x * scale * 2).rounded() / 2),
+                         Float(((CGFloat(page.height) - lens.focus.y * scale) * 2).rounded() / 2)),
             canvas: SIMD2(Float(pixelSide), Float(pixelSide)),
             radius: Float(lens.radius * scale), zoom: Float(lens.zoom), flat: Float(LensLook.flatMiddle),
             bend: LensLook.bend, fringe: LensLook.colorFringe, depth: LensLook.depth,
-            ticks: LensLook.ticks, tickLength: LensLook.tickLength, turn: Float(lens.turn), scale: Float(scale))
+            ticks: LensLook.ticks, tickLength: LensLook.tickLength, turn: Float(lens.turn), scale: Float(scale),
+            arms: SIMD4(arms.right ? 1 : 0, arms.down ? 1 : 0, arms.left ? 1 : 0, arms.up ? 1 : 0))
         encoder.setRenderPipelineState(kit.pipeline)
         encoder.setFragmentTexture(page, index: 0)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
