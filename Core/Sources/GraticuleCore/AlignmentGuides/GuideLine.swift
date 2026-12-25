@@ -16,11 +16,11 @@ package final class GuideLine {
     package let direction: Direction
     package var capturePosition: CGFloat
     package let style: GuideLineStyle
-    package let isPreview: Bool
 
     // Layers
     private let lineLayer = CAShapeLayer()
-    private var pill: PillRenderer.PositionPill!
+    /// Only the preview has one: placed guides don't say where they are.
+    private let pill: GlassPill?
 
     private weak var parentLayer: CALayer?
     private let scale: CGFloat
@@ -31,27 +31,22 @@ package final class GuideLine {
     package private(set) var isLineVisible = true
     /// How far along the line the pill has to sit from the cursor to clear the zoom lens: its radius, or 0.
     package var pillClearance: CGFloat = 0
+    /// The zoom lens's level, to tell with the position. Nil while the lens is closed.
+    package var toldZoom: CGFloat?
     package var isInRemoveMode = false
+    /// Something else has the pill's place (the launch animation, the color ring): it stays hidden.
+    package var holdsPill = false
 
     // Pill position state (for swap animation)
     private var pillOnFarSide = false
     private var pillBelowOrAfter = false
 
-    // Pill layout constants (matching CrosshairView)
-    private let pillHeight = DesignTokens.Pill.height
-    private let outerRadius = DesignTokens.Pill.cornerRadius
-    private let labelValueGap: CGFloat = 4
-    private let padLeft: CGFloat = 8
-    private let padRight: CGFloat = 8
-
-    // Font (SF Pro 12px Semibold with OpenType features)
-    private static let font = PillRenderer.makeDesignFont(size: 12)
-
-    package init(direction: Direction, position: CGFloat, style: GuideLineStyle, isPreview: Bool, parentLayer: CALayer, scale: CGFloat) {
+    /// `pill` is the preview's, which the caller has put in the window. Nil for a placed guide.
+    package init(direction: Direction, position: CGFloat, style: GuideLineStyle, pill: GlassPill?, parentLayer: CALayer, scale: CGFloat) {
         self.direction = direction
         self.capturePosition = position
         self.style = style
-        self.isPreview = isPreview
+        self.pill = pill
         self.parentLayer = parentLayer
         self.scale = scale
 
@@ -70,22 +65,6 @@ package final class GuideLine {
         }
         lineLayer.contentsScale = scale
         parent.addSublayer(lineLayer)
-
-        // Pill (background + text layers created by factory)
-        pill = PillRenderer.makePositionPill(parentLayer: parent, scale: scale)
-
-        // Set initial opacity for preview vs placed
-        if isPreview {
-            let opacity: Float = 1.0
-            pill.bgLayer.opacity = opacity
-            pill.labelLayer.opacity = opacity
-            pill.valueLayer.opacity = opacity
-        } else {
-            // Placed lines don't show coordinate pills
-            pill.bgLayer.opacity = 0
-            pill.labelLayer.opacity = 0
-            pill.valueLayer.opacity = 0
-        }
     }
 
     /// Convert capture-space position to window-space for rendering.
@@ -148,38 +127,10 @@ package final class GuideLine {
     }
 
     private func layoutPill(renderPosition: CGFloat, capturePosition: CGFloat, cursorAlongAxis: CGFloat, screenSize: CGSize, direction: Direction) {
-        // Placed lines don't show pills
-        if !isPreview { return }
-
-        let labelAttr: NSAttributedString
-        let valueAttr: NSAttributedString
-        let bgColor: CGColor
-        let pillOpacity: Float
-
-        if isInRemoveMode {
-            labelAttr = NSAttributedString(string: "", attributes: [:])
-            valueAttr = NSAttributedString(string: "Remove", attributes: [
-                .font: Self.font,
-                .foregroundColor: NSColor.white,
-                .kern: DesignTokens.Pill.kerning,
-            ])
-            bgColor = DesignTokens.Color.removePillBg
-            pillOpacity = 1.0
-        } else {
-            let label = direction == .vertical ? "X" : "Y"
-            let value = Int(round(capturePosition))
-            labelAttr = PillRenderer.labelText(label)
-            valueAttr = PillRenderer.valueText(value)
-            bgColor = DesignTokens.Pill.backgroundColor
-            pillOpacity = 1.0
-        }
-
-        let labelW = ceil(labelAttr.size().width)
-        let valueW = ceil(valueAttr.size().width)
-        let textH = ceil(valueAttr.size().height)
-        let gap = labelW > 0 ? labelValueGap : CGFloat(0)
-
-        let pillW = padLeft + labelW + gap + valueW + padRight
+        guard let pill else { return }      // a placed guide
+        let content = GlassPill.Content.position(axis: direction == .vertical ? "X" : "Y", value: Int(round(capturePosition)), zoom: toldZoom)
+        pill.show(isInRemoveMode ? .action("Remove") : content, morphs: true, anchor: .start)
+        let (pillW, pillHeight) = (pill.size.width, pill.size.height)
 
         // Position pill offset from line
         var pillX: CGFloat
@@ -216,34 +167,8 @@ package final class GuideLine {
         pillOnFarSide = nowFarSide
         pillBelowOrAfter = nowBelowOrAfter
 
-        let pillBody = {
-            let pillRect = CGRect(x: pillX, y: pillY, width: pillW, height: self.pillHeight)
-            let textY = round(pillY + (self.pillHeight - textH) / 2)
-
-            // Pill background — frame for position, path at local origin
-            self.pill.bgLayer.frame = pillRect
-            self.pill.bgLayer.path = PillRenderer.squirclePath(rect: CGRect(origin: .zero, size: pillRect.size), radius: self.outerRadius)
-            self.pill.bgLayer.fillColor = bgColor
-            self.pill.bgLayer.opacity = pillOpacity
-
-            // Label layer
-            let labelX = round(pillX + self.padLeft)
-            self.pill.labelLayer.string = labelAttr
-            self.pill.labelLayer.frame = CGRect(x: labelX, y: textY, width: labelW, height: textH)
-            self.pill.labelLayer.opacity = pillOpacity
-
-            // Value layer
-            let valueX = round(labelX + labelW + gap)
-            self.pill.valueLayer.string = valueAttr
-            self.pill.valueLayer.frame = CGRect(x: valueX, y: textY, width: valueW, height: textH)
-            self.pill.valueLayer.opacity = pillOpacity
-        }
-
-        if flipped {
-            CATransaction.animated(duration: DesignTokens.Animation.fast, pillBody)
-        } else {
-            CATransaction.instant(pillBody)
-        }
+        pill.move(to: CGPoint(x: pillX, y: pillY), glides: flipped)
+        pill.isShown = !holdsPill
     }
 
     /// Set hover state: red + dashed line visual on placed lines.
@@ -265,20 +190,17 @@ package final class GuideLine {
         }
     }
 
-    /// Fade the pill in (the end of the launch animation).
-    package func fadeInPill() {
-        CATransaction.animated(duration: DesignTokens.Animation.fast) {
-            for layer in pill.allLayers { layer.opacity = 1 }
-        }
+    /// Bring the pill in, out of a drop: its place is its own again.
+    package func bringPillIn() {
+        guard holdsPill else { return }
+        holdsPill = false
+        pill?.split()
     }
 
-    /// Hide pill layers instantly (used when color indicator is visible).
+    /// Hide the pill until `bringPillIn`.
     package func hidePill() {
-        CATransaction.instant {
-            pill.bgLayer.opacity = 0
-            pill.labelLayer.opacity = 0
-            pill.valueLayer.opacity = 0
-        }
+        holdsPill = true
+        pill?.isShown = false
     }
 
     /// Show or hide the line layer (used to hide preview line during hover-to-remove).
@@ -312,8 +234,5 @@ package final class GuideLine {
 
     private func removeLayers() {
         lineLayer.removeFromSuperlayer()
-        pill.bgLayer.removeFromSuperlayer()
-        pill.labelLayer.removeFromSuperlayer()
-        pill.valueLayer.removeFromSuperlayer()
     }
 }

@@ -14,6 +14,7 @@ package final class CrosshairView: NSView {
     private let lensGrid = CAShapeLayer()
     private let lensGridFade = CAGradientLayer()
     private var lensLayers: [CAShapeLayer] { [lensLines, lensFeet, lensCountedFeet, lensGrid] }
+    private weak var zoomLens: ZoomLens?
     /// False while the crosshair is hidden (a drag, a hovered selection).
     private var isShown = true
     package var screenFrame: CGRect = .zero
@@ -25,24 +26,13 @@ package final class CrosshairView: NSView {
     private let topFoot = CAShapeLayer()
     private let bottomFoot = CAShapeLayer()
 
-    // Pill (created by PillRenderer factory in setupLayers)
-    private var pill: PillRenderer.DimensionPill!
+    /// The size, W and H. A view of its own: it goes over the zoom lens, this view under it.
+    package let pill = GlassPill()
 
     // Crosshair constants
     private let crossFootHalf: CGFloat = 4.0
     /// The arms stop this far from the cursor, so the pixel it points at stays visible.
     private let centerGap: CGFloat = 5.0
-
-    // Pill layout constants
-    private let pillHeight = DesignTokens.Pill.height
-    private let sectionGap = DesignTokens.Pill.sectionGap
-    private let outerRadius = DesignTokens.Pill.cornerRadius
-    private let innerRadius = DesignTokens.Pill.innerCornerRadius
-    private let labelValueGap: CGFloat = 4
-    private let wPadLeft: CGFloat = 8
-    private let wPadRight: CGFloat = 6
-    private let hPadLeft: CGFloat = 6
-    private let hPadRight: CGFloat = 8
 
     /// Where the arms end, in window space.
     private typealias Tips = (left: CGFloat, right: CGFloat, bottom: CGFloat, top: CGFloat)
@@ -55,9 +45,6 @@ package final class CrosshairView: NSView {
     // Cross-foot colors (difference blend)
     private let lineColor = CGColor(gray: 1.0, alpha: 1.0)
     private let absorbedFootColor = CGColor(srgbRed: 0.29, green: 0.87, blue: 0.50, alpha: 1.0)
-
-    // Font (SF Pro 12px Semibold with OpenType features for values)
-    private static let font = PillRenderer.makeDesignFont(size: 12)
 
     override package init(frame: NSRect) {
         super.init(frame: frame)
@@ -79,10 +66,11 @@ package final class CrosshairView: NSView {
             rightFoot.opacity = 0
             topFoot.opacity = 0
             bottomFoot.opacity = 0
-            for pl in pillLayers { pl.opacity = 0 }
             for layer in lensLayers { layer.isHidden = true }
         }
+        pill.isShown = false
         isShown = false
+        zoomLens?.arms = RimArms()
     }
 
     /// Show all crosshair elements after drag ends.
@@ -93,9 +81,9 @@ package final class CrosshairView: NSView {
             rightFoot.opacity = 1
             topFoot.opacity = 1
             bottomFoot.opacity = 1
-            for pl in pillLayers { pl.opacity = 1 }
             for layer in lensLayers { layer.isHidden = false }
         }
+        pill.isShown = true
         isShown = true
     }
 
@@ -107,15 +95,11 @@ package final class CrosshairView: NSView {
         for sl in [linesLayer, leftFoot, rightFoot, topFoot, bottomFoot] {
             sl.contentsScale = scale
         }
-        for pl in pill.allLayers {
-            pl.contentsScale = scale
-        }
     }
 
     private func setupLayers() {
         guard let root = layer else { return }
         root.masksToBounds = false
-        let scale = NSScreen.main?.backingScaleFactor ?? 2.0
 
         // Crosshair lines — white + difference blend → black on light, white on dark
         linesLayer.strokeColor = lineColor
@@ -134,17 +118,11 @@ package final class CrosshairView: NSView {
             foot.frame = bounds
             root.addSublayer(foot)
         }
-
-        // Pill (backgrounds + text layers created by factory)
-        pill = PillRenderer.makeDimensionPill(parentLayer: root, scale: scale)
     }
 
-    /// Put the zoom lens in this view: under the size pill, over everything else here, with
-    /// `selections` (the layer selections draw in) under the lens.
-    package func install(_ lens: ZoomLens, selections: CALayer) {
-        guard let root = layer, let lowestPill = pill.allLayers.first else { return }
-        root.insertSublayer(selections, below: lowestPill)
-        root.insertSublayer(lens.root, below: lowestPill)
+    /// Draw the crosshair in the zoom lens too.
+    package func attach(_ lens: ZoomLens) {
+        zoomLens = lens
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
         for line in [lensLines, lensFeet, lensGrid] {
             line.strokeColor = lineColor
@@ -175,13 +153,15 @@ package final class CrosshairView: NSView {
     /// distance in `edges` is measured from (`edges.origin`). The arms end at `anchor` ± distance,
     /// exactly on their edges wherever on that pixel the cursor is.
     /// While `lens` is open the crosshair shows again inside it, on the middle of the measured
-    /// pixel with its arms on the enlarged edges, and the size moves out from under the glass.
+    /// pixel with its arms on the enlarged edges, and the size moves out from under the glass. The
+    /// lines outside it then come from its middle too, so they meet at the rim.
     /// `glides` slides an arm to its new edge instead of jumping (arrow-key skips).
     package func update(cursor: NSPoint, edges: DirectionalEdges, anchor: NSPoint, lens: Lens = Lens(), glides: Bool = false) {
         cursorPosition = cursor
 
-        let cx = cursor.x
-        let cy = cursor.y
+        let center = lens.isOpen ? lens.middle : cursor
+        let cx = center.x
+        let cy = center.y
         let vw = bounds.width
         let vh = bounds.height
 
@@ -202,7 +182,7 @@ package final class CrosshairView: NSView {
         let glide = glides ? DesignTokens.Animation.edgeGlide : nil
         CATransaction.instant {
             tips = (leftX, rightX, bottomY, topY)
-            linesLayer.setPath(armsPath(cursor: cursor, tips: tips), duration: glide)
+            linesLayer.setPath(armsPath(cursor: center, tips: tips), duration: glide)
 
             // --- Cross-feet (absorbed: green, thicker, longer) ---
             let hf = crossFootHalf
@@ -232,27 +212,33 @@ package final class CrosshairView: NSView {
         let w = Int(leftDist + rightDist)
         let h = Int(topDist + bottomDist)
 
-        layoutPill(cx: cx, cy: cy, vw: vw, w: w, h: h, lens: lens)
+        layoutPill(cx: cursor.x, cy: cursor.y, vw: vw, w: w, h: h, lens: lens)
         updateLensMarks(lens, edges: edges, tips: tips, glide: glide)
     }
 
     /// The crosshair inside the lens: on the middle of the measured pixel, its arms ending on the
-    /// enlarged edges, over a grid of points. Only the lens's flat middle is drawn on (the mark
-    /// groups clip to it): an edge further out gets no end mark.
+    /// enlarged edges, over a grid of points. An edge gets its end mark only where the lens shows it,
+    /// in the flat middle: the curved edge turns the picture around, and a mark there would point at
+    /// nothing. The arm then runs to the rim, and the line outside carries on if the edge is out there.
     private func updateLensMarks(_ lens: Lens, edges: DirectionalEdges, tips: Tips, glide: CFTimeInterval?) {
         guard lensLines.superlayer != nil else { return }
         guard lens.isOpen, isShown else {
             CATransaction.instant { for layer in lensLayers { layer.path = nil } }
+            zoomLens?.arms = RimArms()
             return
         }
         let (mx, my) = (lens.middle.x, lens.middle.y)
-        let far = lens.radius + 40
+        let rim = lens.radius
         let scale = window?.backingScaleFactor ?? 2
         let pixel = lens.zoom / scale                                   // one screenshot pixel, enlarged
         let gap = max(centerGap, pixel / 2 + 3)
         let foot: CGFloat = 5
-        let shown: Tips = (edges.left == nil ? mx - far : lens.shown(x: tips.left), edges.right == nil ? mx + far : lens.shown(x: tips.right),
-                           edges.bottom == nil ? my - far : lens.shown(y: tips.bottom), edges.top == nil ? my + far : lens.shown(y: tips.top))
+        // How far out each arm's edge shows, from the middle of the measured pixel. Nil if it doesn't
+        let left = edges.left == nil ? nil : lens.reach(of: lens.focus.x - tips.left)
+        let right = edges.right == nil ? nil : lens.reach(of: tips.right - lens.focus.x)
+        let bottom = edges.bottom == nil ? nil : lens.reach(of: lens.focus.y - tips.bottom)
+        let top = edges.top == nil ? nil : lens.reach(of: tips.top - lens.focus.y)
+        let shown: Tips = (mx - (left ?? rim), mx + (right ?? rim), my - (bottom ?? rim), my + (top ?? rim))
 
         let arms = CGMutablePath()
         arms.move(to: CGPoint(x: min(shown.left, mx - gap), y: my)); arms.addLine(to: CGPoint(x: mx - gap, y: my))
@@ -263,15 +249,15 @@ package final class CrosshairView: NSView {
 
         // End marks: white for a plain edge, green (in the unblended group) for a counted border
         let plain = CGMutablePath(), counted = CGMutablePath()
-        func mark(_ edge: EdgeHit?, from: CGPoint, to: CGPoint) {
-            guard let edge else { return }
+        func mark(_ edge: EdgeHit?, _ distance: CGFloat?, from: CGPoint, to: CGPoint) {
+            guard let edge, distance != nil else { return }
             let path = edge.borderAbsorbed ? counted : plain
             path.move(to: from); path.addLine(to: to)
         }
-        mark(edges.left, from: CGPoint(x: shown.left, y: my - foot), to: CGPoint(x: shown.left, y: my + foot))
-        mark(edges.right, from: CGPoint(x: shown.right, y: my - foot), to: CGPoint(x: shown.right, y: my + foot))
-        mark(edges.bottom, from: CGPoint(x: mx - foot, y: shown.bottom), to: CGPoint(x: mx + foot, y: shown.bottom))
-        mark(edges.top, from: CGPoint(x: mx - foot, y: shown.top), to: CGPoint(x: mx + foot, y: shown.top))
+        mark(edges.left, left, from: CGPoint(x: shown.left, y: my - foot), to: CGPoint(x: shown.left, y: my + foot))
+        mark(edges.right, right, from: CGPoint(x: shown.right, y: my - foot), to: CGPoint(x: shown.right, y: my + foot))
+        mark(edges.bottom, bottom, from: CGPoint(x: mx - foot, y: shown.bottom), to: CGPoint(x: mx + foot, y: shown.bottom))
+        mark(edges.top, top, from: CGPoint(x: mx - foot, y: shown.top), to: CGPoint(x: mx + foot, y: shown.top))
 
         // The grid: one square per point, the unit the size is shown in (two screenshot pixels on a
         // Retina display), on the screen's own point boundaries
@@ -300,6 +286,7 @@ package final class CrosshairView: NSView {
             lensGrid.position = CGPoint(x: mx, y: my)
             lensGridFade.frame = lensGrid.bounds
         }
+        zoomLens?.arms = RimArms(left: left == nil, right: right == nil, up: top == nil, down: bottom == nil)
     }
 
     /// Four arms with a gap around the cursor, and a dot on it. An edge inside the gap leaves an empty
@@ -322,7 +309,7 @@ package final class CrosshairView: NSView {
 
     // MARK: - Launch
 
-    /// Grow the arms out of the center with their end marks, over `duration`, and fade the pill in.
+    /// Grow the arms out of the center with their end marks, over `duration`, and split the pill out of a drop.
     /// Hidden until then with `hideForDrag()`; a mouse move on the way completes them at once.
     package func reveal(over duration: CFTimeInterval) {
         let (cx, cy, gap) = (cursorPosition.x, cursorPosition.y, centerGap)
@@ -347,37 +334,21 @@ package final class CrosshairView: NSView {
         CATransaction.animated(duration: duration > 0 ? duration : 0.01) {
             for (foot, _, _) in feet { foot.opacity = 1 }
         }
-        CATransaction.animated(duration: DesignTokens.Animation.fast) {
-            for pillLayer in pillLayers { pillLayer.opacity = 1 }
-        }
-    }
-
-    private var pillLayers: [CALayer] {
-        pill.allLayers
+        pill.split()
     }
 
     // MARK: - Pill layout
 
     private func layoutPill(cx: CGFloat, cy: CGFloat, vw: CGFloat, w: Int, h: Int, lens: Lens = Lens()) {
-        let wLabAttr = PillRenderer.labelText("W")
-        let hLabAttr = PillRenderer.labelText("H")
-        let wValAttr = PillRenderer.valueText(w)
-        let hValAttr = PillRenderer.valueText(h)
-        let wLabW = ceil(wLabAttr.size().width)
-        let hLabW = ceil(hLabAttr.size().width)
-        let wValW = ceil(wValAttr.size().width)
-        let hValW = ceil(hValAttr.size().width)
-        let textH = ceil(wValAttr.size().height)
+        // The lens's zoom joins the size as a plate in front of it, and leaves with the lens
+        pill.show(.size(width: w, height: h, zoom: lens.toldZoom), morphs: true, anchor: .start)
+        let size = pill.size
 
-        let wSectionW = wPadLeft + wLabW + labelValueGap + wValW + wPadRight
-        let hSectionW = hPadLeft + hLabW + labelValueGap + hValW + hPadRight
-        let totalPillW = wSectionW + sectionGap + hSectionW
-
-        // Position pill near cursor
+        // Near the cursor: below it on the right, and on the other side where there is no room
         var px = round(cx + 12)
-        var py = round(cy - 12 - pillHeight)
-        var nowOnLeft = px + totalPillW > vw - 12
-        if nowOnLeft { px = round(cx - 12 - totalPillW) }
+        var py = round(cy - 12 - size.height)
+        var nowOnLeft = px + size.width > vw - 12
+        if nowOnLeft { px = round(cx - 12 - size.width) }
         var nowBelow = py < 12
         if nowBelow { py = round(cy + 12) }
 
@@ -385,50 +356,13 @@ package final class CrosshairView: NSView {
         var flipped = (nowOnLeft != pillIsOnLeft) || (nowBelow != pillIsBelow)
         if lens.isOpen {
             let out = lens.radius * 0.72 + 10
-            px = min(max(round(lens.middle.x + out), 6), vw - totalPillW - 6)
-            py = min(max(round(lens.middle.y - out - pillHeight), 6), bounds.height - pillHeight - 6)
+            px = min(max(round(lens.middle.x + out), 6), vw - size.width - 6)
+            py = min(max(round(lens.middle.y - out - size.height), 6), bounds.height - size.height - 6)
             (nowOnLeft, nowBelow, flipped) = (false, false, false)
         }
         pillIsOnLeft = nowOnLeft
         pillIsBelow = nowBelow
-
-        let pillBody = {
-            let textY = round(py + (self.pillHeight - textH) / 2)
-
-            // W section — set frame for position animation, path at local origin
-            let wRect = CGRect(x: px, y: py, width: wSectionW, height: self.pillHeight)
-            self.pill.wBgLayer.frame = wRect
-            self.pill.wBgLayer.path = PillRenderer.sectionPath(rect: CGRect(origin: .zero, size: wRect.size),
-                                         leftRadius: self.outerRadius, rightRadius: self.innerRadius)
-
-            let wLabX = round(wRect.minX + self.wPadLeft)
-            self.pill.wLabelLayer.string = wLabAttr
-            self.pill.wLabelLayer.frame = CGRect(x: wLabX, y: textY, width: wLabW, height: textH)
-
-            let wValX = round(wLabX + wLabW + self.labelValueGap)
-            self.pill.wValueLayer.string = wValAttr
-            self.pill.wValueLayer.frame = CGRect(x: wValX, y: textY, width: wValW, height: textH)
-
-            // H section — set frame for position animation, path at local origin
-            let hRect = CGRect(x: px + wSectionW + self.sectionGap, y: py, width: hSectionW, height: self.pillHeight)
-            self.pill.hBgLayer.frame = hRect
-            self.pill.hBgLayer.path = PillRenderer.sectionPath(rect: CGRect(origin: .zero, size: hRect.size),
-                                         leftRadius: self.innerRadius, rightRadius: self.outerRadius)
-
-            let hLabX = round(hRect.minX + self.hPadLeft)
-            self.pill.hLabelLayer.string = hLabAttr
-            self.pill.hLabelLayer.frame = CGRect(x: hLabX, y: textY, width: hLabW, height: textH)
-
-            let hValX = round(hLabX + hLabW + self.labelValueGap)
-            self.pill.hValueLayer.string = hValAttr
-            self.pill.hValueLayer.frame = CGRect(x: hValX, y: textY, width: hValW, height: textH)
-        }
-
-        if flipped {
-            CATransaction.animated(duration: DesignTokens.Animation.fast, pillBody)
-        } else {
-            CATransaction.instant(pillBody)
-        }
+        pill.move(to: CGPoint(x: px, y: py), glides: flipped)
     }
 
     // MARK: - Foot helper

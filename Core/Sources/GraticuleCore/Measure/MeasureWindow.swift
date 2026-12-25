@@ -66,18 +66,21 @@ package final class MeasureWindow: OverlayWindow {
         self.crosshairView = cv
         containerView.addSubview(cv)
 
-        // In the crosshair view, bottom to top: the crosshair, selections, the zoom lens (which
-        // shows both again, enlarged), the size pill
-        let scale = backingScaleFactor
-        let lens = setupLens(screenshot: screenshot, screenSize: size)
-        let selections = CALayer()
-        selections.frame = CGRect(origin: .zero, size: size)
-        cv.install(lens, selections: selections)
+        // Over the crosshair and the selections' outlines: the selections' sizes, the zoom lens (which
+        // shows the lines again, enlarged), the crosshair's own size
+        let selectionPills = NSView(frame: NSRect(origin: .zero, size: size))
+        containerView.addSubview(selectionPills)
+        let lens = addLens(to: containerView, screenshot: screenshot)
+        cv.attach(lens)
+        containerView.addSubview(cv.pill)
+        // Outlines go straight into the view's own layer: in a plain layer of their own, their blend
+        // would see that layer only, not the screenshot
         self.selectionManager = SelectionManager(
-            parentLayer: selections,
+            parentLayer: cv.layer!,
+            pills: selectionPills,
             lensMarks: lens.marks,
             edgeDetector: edgeDetector,
-            scale: scale
+            scale: backingScaleFactor
         )
 
         contentView = containerView
@@ -111,7 +114,7 @@ package final class MeasureWindow: OverlayWindow {
         let corner = CoordinateConverter.axToAppKit(edges.origin)
         let anchor = NSPoint(x: corner.x - screenBounds.origin.x, y: corner.y - screenBounds.origin.y)
         let scale = backingScaleFactor
-        aimLens(at: (Int((anchor.x * scale).rounded()), Int(((screenBounds.height - anchor.y) * scale).rounded())))
+        aimLens(at: CGPoint(x: (anchor.x * scale).rounded() + 0.5, y: ((screenBounds.height - anchor.y) * scale).rounded() + 0.5))
         shownEdges = edges
         crosshairView.update(cursor: cursor, edges: edges, anchor: anchor, lens: lens, glides: glides)
         selectionManager.updateLens(lens)

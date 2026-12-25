@@ -48,7 +48,7 @@ Freeze your screen and measure pixel distances between any two edges — instant
 - **Crosshair renders in difference blend mode** — always visible on light and dark backgrounds
 - **Lines pass through text and icons** — a label isn't an edge of its button, and neither is the icon beside it: lines run through both to the edge of what they sit in, wherever you point. What lines pass through shows faded; press **T** to make it count again
 - **Arrow keys** skip to the next detected edge; **Shift + Arrow** brings it back
-- **Drag to select a region** — snaps to detected edges, shakes if too small
+- **Drag to select a region** — snaps to detected edges and shows its size inside, shakes if there's nothing to snap to
 - **Hover a selection** and click to remove it
 - **Count 1px borders** — a box measures with its own 1px border; its neighbors' borders and dividers stay out, so a gap reads the gap. A green tick marks an edge where a border was counted. Switch it off to measure insides
 - **Zoom lens** — shows the crosshair and selections over the enlarged pixels and follows a drag, with W × H beside it. Past 4x, a grid shows one square per point
@@ -79,10 +79,10 @@ Place horizontal and vertical guide lines anywhere on screen to check element al
 
 Scroll, pinch or press **Z** in either command to open a lens: a glass circle on the cursor that enlarges the pixels under it.
 
-- **1x to 16x** — scrolling and pinching zoom smoothly; Z steps 2x, 4x, 8x, 16x and back to 1x
-- **Only the lens zooms** — the rest of the screen doesn't scale or move
+- **2x to 16x** — scrolling and pinching open the lens at 2x and zoom smoothly from there; Z steps 2x, 4x, 8x, 16x and back to 1x
+- **Only the lens zooms** — the rest of the screen doesn't scale or move, and your lines run on through the glass
 - **Crisp pixels** — never blurred; the middle of the lens is exact, and only its edge curves like glass
-- **Zoom level** — shown under the lens; the hint bar's Z keycap also flashes it when you press Z
+- **Zoom level** — shown in the pill, in front of the size or position; the hint bar's Z keycap also flashes it when you press Z
 - **Per-screen** — each monitor has its own lens, and moving to another screen closes the one you left
 - **Resets on exit** — ESC closes the lens
 
