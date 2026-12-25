@@ -221,7 +221,8 @@ final class TextTests: XCTestCase {
             for (source, image, scale) in try images(of: scene) {
                 // Two finds of one line that differ by a few pixels, and a box across two lines
                 let line = scene.labels[1].rect.applying(CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale)))
-                let boxes = scene.textAreas(scale: scale) + [line, line.offsetBy(dx: 7, dy: 2), line.insetBy(dx: 40, dy: -12)]
+                var boxes: [CGRect] = scene.textAreas(scale: scale)
+                boxes += [line, line.offsetBy(dx: 7, dy: 2), line.insetBy(dx: 40, dy: -12)]
                 let shot = Screenshot(image, scale: scale, borders: .on, text: boxes)
                 let areas = shot.detector.textAreas.map(\.rect)
                 XCTAssertFalse(areas.isEmpty)
@@ -245,7 +246,11 @@ final class TextTests: XCTestCase {
                        CGRect(x: CGFloat.nan, y: 0, width: 10, height: 10), .null, .infinite]
             let bad = [CGRect(x: 0, y: 0, width: image.width, height: image.height), CGRect(x: 10, y: 10, width: image.width - 20, height: image.height - 20),
                        CGRect(x: 20, y: 100, width: 300, height: 120)]
-            let among = Screenshot(image, scale: 2, borders: .on, text: off + bad + good + bad)
+            var all: [CGRect] = off
+            all += bad
+            all += good
+            all += bad
+            let among = Screenshot(image, scale: 2, borders: .on, text: all)
             XCTAssertEqual(Set(among.detector.textAreas), Set(alone.detector.textAreas), scene.name)
             for probe in scene.probes {
                 XCTAssertEqual(among.reading(at: probe.at), alone.reading(at: probe.at), "\(scene.name): \(probe.name)")
@@ -259,8 +264,9 @@ final class TextTests: XCTestCase {
         let good = scene.textAreas(scale: 2)
         let alone = Set(Screenshot(image, scale: 2, borders: .on, text: good).detector.textAreas)
         let inside: [CGRect] = good.map { $0.insetBy(dx: 12, dy: 8) }
-        XCTAssertEqual(Set(Screenshot(image, scale: 2, borders: .on, text: good + inside).detector.textAreas), alone)
-        XCTAssertEqual(Set(Screenshot(image, scale: 2, borders: .on, text: inside + good).detector.textAreas), alone)
+        let after: [CGRect] = good + inside, before: [CGRect] = inside + good
+        XCTAssertEqual(Set(Screenshot(image, scale: 2, borders: .on, text: after).detector.textAreas), alone)
+        XCTAssertEqual(Set(Screenshot(image, scale: 2, borders: .on, text: before).detector.textAreas), alone)
     }
 
     // MARK: - Drags
@@ -324,7 +330,9 @@ final class TextTests: XCTestCase {
             // Up through the paragraph, a line at a time, then the card's inside edge. A line the
             // cursor's column passes in a gap between two words isn't a stop
             let up = shot.presses(.top, from: CGPoint(x: 180, y: 170))
-            let paragraph = (170 - Double(label("with the account manager in copy.").maxY))...(170 - Double(label("Invoices are sent on the first of the month").minY))
+            let nearest: Double = 170 - Double(label("with the account manager in copy.").maxY)
+            let farthest: Double = 170 - Double(label("Invoices are sent on the first of the month").minY)
+            let paragraph: ClosedRange<Double> = nearest...farthest
             XCTAssertEqual(Array(up.suffix(2)), ["145", "end"], "\(source), up: \(up)")
             let stops = up.dropLast(2).compactMap { Double($0) }
             XCTAssert(stops.count >= 2 && stops.count <= 4 && stops == stops.sorted(), "\(source), up: a stop a line, \(up)")

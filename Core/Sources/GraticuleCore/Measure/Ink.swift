@@ -346,7 +346,7 @@ package final class Ink: @unchecked Sendable {
             }
         }
         guard count > 0 else { return false }
-        let mean = (sum &+ SIMD3(repeating: count / 2)) / SIMD3(repeating: count)
+        let mean = (sum &+ SIMD3<Int32>(repeating: count / 2)) / SIMD3<Int32>(repeating: count)
         var contrast: Int32 = 0
         for y in piece.y0...piece.y1 {
             for x in piece.x0...piece.x1 where markOf[Int(area[y * width + x])] == mark {
@@ -403,9 +403,10 @@ package final class Ink: @unchecked Sendable {
             }
         }
         let box = piece.width * piece.height
+        let emptied = empty[0] + empty[1] + empty[2] + empty[3]
+        let uneven = empty.max()! - empty.min()!
         // A plus or a diamond reaches all four sides too, and leaves most of its box empty
-        guard Double(empty.reduce(0, +)) <= Double(box) * (1 - Tune.plainFill),
-              empty.max()! - empty.min()! <= max(box / 48, 2) else { return false }
+        guard Double(emptied) <= Double(box) * (1 - Tune.plainFill), uneven <= max(box / 48, 2) else { return false }
 
         // One color inside: two pixels in from its edge, past any anti-aliasing
         var low = SIMD3<Int32>(repeating: 255), high = SIMD3<Int32>.zero
@@ -428,8 +429,8 @@ package final class Ink: @unchecked Sendable {
         guard deep > 0, (high &- low).max() <= Tune.oneColor else { return false }
         // And nothing in it but that color and its blend into the ground: an outline of another
         // color isn't part of a plain shape
-        let from = pointwiseMin(low, ground) &- SIMD3(repeating: Tune.oneColor)
-        let to = pointwiseMax(high, ground) &+ SIMD3(repeating: Tune.oneColor)
+        let from = pointwiseMin(low, ground) &- SIMD3<Int32>(repeating: Tune.oneColor)
+        let to = pointwiseMax(high, ground) &+ SIMD3<Int32>(repeating: Tune.oneColor)
         for y in piece.y0...piece.y1 {
             for x in piece.x0...piece.x1 where has(x, y) {
                 let pixel = color(x, y)
@@ -526,7 +527,7 @@ package final class Ink: @unchecked Sendable {
         guard count > 0 else { return .other }
         for stray in strays where Self.change(stray, low) > Tune.oneColor || Self.change(stray, high) > Tune.oneColor { return .other }
         guard (high &- low).max() <= Tune.oneColor else { return .shaded }
-        let mean = (sum &+ SIMD3(repeating: count / 2)) / SIMD3(repeating: count)
+        let mean = (sum &+ SIMD3<Int32>(repeating: count / 2)) / SIMD3<Int32>(repeating: count)
         let bytes = SIMD3<UInt8>(truncatingIfNeeded: mean)
         return .one(pixels.blueFirst ? SIMD3(bytes.z, bytes.y, bytes.x) : bytes)
     }
@@ -550,7 +551,8 @@ package final class Ink: @unchecked Sendable {
             if piece.ground != current {
                 (current, open, reach) = (piece.ground, [], 0)
             }
-            open.removeAll { pieces[$0].x1 + reach < piece.x0 - Int(Tune.wordGap * CGFloat(piece.height)) - 1 }
+            let span = Int(Tune.wordGap * CGFloat(piece.height)) + 1
+            open.removeAll { pieces[$0].x1 + reach < piece.x0 - span }
             for j in open {
                 let other = pieces[j]
                 let overlap = min(piece.y1, other.y1) - max(piece.y0, other.y0) + 1
@@ -561,7 +563,7 @@ package final class Ink: @unchecked Sendable {
                 if a != b { group[max(a, b)] = min(a, b) }
             }
             open.append(i)
-            reach = max(reach, Int(Tune.wordGap * CGFloat(piece.height)) + 1)
+            reach = max(reach, span)
         }
         var groups: [Int: [Piece]] = [:]
         for i in pieces.indices { groups[root(i), default: []].append(pieces[i]) }
