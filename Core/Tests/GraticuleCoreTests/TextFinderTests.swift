@@ -83,28 +83,34 @@ final class TextFinderTests: XCTestCase {
         }
     }
 
-    func testFindHandsOverEachCapturesBoxesOnTheMainThread() async throws {
-        try XCTSkipIf(ProcessInfo.processInfo.environment["CI"] != nil, "no text model to run on the build machine")
-        let images = [Scene.text.image(scale: 2), Scene.cards.image(scale: 2)]
-        let got = Collected()
-        await TextFinder.find(in: images) { capture, boxes in
-            XCTAssert(Thread.isMainThread)
-            got.add(capture, boxes.count)
-        }.value
-        XCTAssert(got.counts[0, default: 0] >= Scene.text.labels.count, "the text scene's lines: \(got.counts)")
-        XCTAssertNil(got.counts[1], "the cards scene has no text")
+    private func capture(_ image: CGImage) throws -> (image: CGImage, pixels: Pixels) {
+        let frame = CGRect(x: 0, y: 0, width: image.width / 2, height: image.height / 2)
+        return (image, try XCTUnwrap(ColorMap(capture: image, screenFrame: frame)).pixels)
     }
 
-    func testNothingIsHandedOverAfterCancelling() async {
+    func testFindHandsOverEachCapturesMaskOnTheMainThread() async throws {
+        try XCTSkipIf(ProcessInfo.processInfo.environment["CI"] != nil, "no text model to run on the build machine")
+        let captures = [try capture(Scene.text.image(scale: 2)), try capture(Scene.cards.image(scale: 2))]
         let got = Collected()
-        let task = TextFinder.find(in: [Scene.text.image(scale: 2)]) { capture, boxes in got.add(capture, boxes.count) }
-        task.cancel()
-        await task.value
+        await TextFinder.find(in: captures) { capture, mask in
+            XCTAssert(Thread.isMainThread)
+            got.add(capture, mask.areas.count)
+        }.finished()
+        XCTAssert(got.counts[0, default: 0] >= Scene.text.labels.count, "an area for each of the text scene's lines: \(got.counts)")
+        XCTAssertEqual(got.counts[1], 0, "the cards scene has no text and no icons")
+    }
+
+    func testNothingIsHandedOverAfterCancelling() async throws {
+        let got = Collected()
+        try XCTSkipIf(ProcessInfo.processInfo.environment["CI"] != nil, "no text model to run on the build machine")
+        let search = TextFinder.find(in: [try capture(Scene.text.image(scale: 2))]) { capture, mask in got.add(capture, mask.areas.count) }
+        search.cancel()
+        await search.finished()
         XCTAssert(got.counts.isEmpty)
     }
 }
 
-/// Counts of boxes by capture, filled in on the main thread.
+/// Counts of areas by capture, filled in on the main thread.
 private final class Collected: @unchecked Sendable {
     private(set) var counts: [Int: Int] = [:]
     func add(_ capture: Int, _ count: Int) { counts[capture, default: 0] += count }

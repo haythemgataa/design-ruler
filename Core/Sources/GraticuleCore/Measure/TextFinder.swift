@@ -5,8 +5,10 @@ import Vision
 
 /// Finds where the text is in a screen capture, so Measure's lines can pass through it.
 ///
-/// Vision's text recognition, used for its boxes only: what the text says is thrown away. It runs
-/// off the main thread after the overlay is up, and hands over a tile's boxes as each is read.
+/// Vision's text recognition, used for its boxes only: what the text says is thrown away. The
+/// boxes only say where text is: which pixels are its ink is read from the capture (`Ink`), which
+/// also finds the small marks Vision has no word for, icons among them. All of it runs off the
+/// main thread after the overlay is up.
 package enum TextFinder {
     /// Vision shrinks a large image before reading it, and small text goes missing: read whole, a
     /// 5K screen loses a fifth of its text. So a capture is read in tiles no larger than this, in
@@ -57,53 +59,194 @@ package enum TextFinder {
         }
     }
 
-    /// Read `captures` in the background, all their tiles at once, and call `found` on the main
-    /// thread with each tile's boxes as it is done: the capture's place in the list, and the boxes
-    /// in its pixels. Put the capture that matters most first. Cancel the task when its boxes are
-    /// no longer wanted: `found` isn't called after that.
-    package static func find(in captures: [CGImage], found: @escaping @MainActor (_ capture: Int, _ boxes: [CGRect]) -> Void) -> Task<Void, Never> {
-        Task.detached(priority: .userInitiated) {
-            await withTaskGroup(of: (Int, [CGRect]).self) { group in
-                for (index, image) in captures.enumerated() {
-                    for tile in tiles(width: image.width, height: image.height) {
-                        group.addTask { (index, await boxes(in: image, tile: tile)) }
-                    }
-                }
-                for await (index, boxes) in group {
-                    if Task.isCancelled { break }
-                    if !boxes.isEmpty { await found(index, boxes) }
-                }
+    /// The boxes of all the text in `image`: its tiles, read at once.
+    package static func boxes(in image: CGImage) async -> [CGRect] {
+        await withTaskGroup(of: [CGRect].self) { group in
+            for tile in tiles(width: image.width, height: image.height) {
+                group.addTask { await boxes(in: image, tile: tile) }
+            }
+            var all: [CGRect] = []
+            for await boxes in group { all += boxes }
+            return all
+        }
+    }
+
+    /// Seconds to wait for Vision before the small marks go out alone. It is normally done in
+    /// half that.
+    private static let alone = 0.6
+
+    /// A search for what lines pass through, started by `find`. Cancel it when its masks are no
+    /// longer wanted: none is handed over after that.
+    package final class Search: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        fileprivate var readers: [Task<Void, Never>] = []
+        fileprivate let pending = DispatchGroup()
+
+        package func cancel() {
+            lock.withLock { cancelled = true }
+            for reader in readers { reader.cancel() }
+        }
+
+        package var isCancelled: Bool { lock.withLock { cancelled } }
+
+        /// Returns once everything this search will hand over has been. For tests.
+        package func finished() async {
+            await withCheckedContinuation { continuation in
+                pending.notify(queue: .main) { continuation.resume() }
             }
         }
     }
 
-    /// Read one small image, so the system has its text models ready for this app.
+    /// One capture being read: its ink and its text, whichever comes first. Only touched on `queue`.
+    private final class Reading: @unchecked Sendable {
+        let queue: DispatchQueue
+        var ink: Ink?
+        var boxes: [CGRect]?
+        var isDone = false
+
+        init(_ index: Int) { queue = DispatchQueue(label: "graticule.ink.\(index)", qos: .userInitiated) }
+    }
+
+    /// Work out what lines pass through on each capture, in the background, and call `found` on
+    /// the main thread with it: the capture's place in the list and its mask. Put the capture
+    /// that matters most first.
+    ///
+    /// Each capture's ink is read (`Ink`) while Vision reads its text, and one mask comes of
+    /// both: the small marks, and the letters of any size in Vision's boxes. The small marks go
+    /// out alone first only if Vision is late, or isn't ready at all: while the system prepares
+    /// its models (`prepare`), no request is made.
+    ///
+    /// The ink is read on a queue of its own, not in a task. A text request blocks its thread
+    /// for as long as the models are being prepared, and as many of them as the Mac has cores
+    /// stall every task in the app, the next capture included.
+    package static func find(in captures: [(image: CGImage, pixels: Pixels)],
+                             found: @escaping @MainActor (_ capture: Int, _ mask: TextMask) -> Void) -> Search {
+        let search = Search()
+        for (index, capture) in captures.enumerated() {
+            let reading = Reading(index)
+            search.pending.enter()
+            @Sendable func handOver(_ mask: TextMask) {
+                DispatchQueue.main.async {
+                    guard !search.isCancelled else { return }
+                    MainActor.assumeIsolated { found(index, mask) }
+                }
+            }
+            // On the reading's queue: the mask of both, once both are there
+            @Sendable func finish() {
+                guard !reading.isDone, let boxes = reading.boxes else { return }
+                if search.isCancelled {
+                    reading.isDone = true
+                } else if let ink = reading.ink {
+                    reading.isDone = true
+                    handOver(ink.text(in: boxes))
+                } else {
+                    return
+                }
+                // After the mask, so `finished` returns when it has been handed over
+                DispatchQueue.main.async { search.pending.leave() }
+            }
+            reading.queue.async {
+                let ink = Ink(capture.pixels)
+                reading.ink = ink
+                finish()
+                guard !reading.isDone else { return }
+                if !warm.isReady {
+                    // Vision can't say anything yet, and may not for a minute
+                    if !search.isCancelled { handOver(ink.text(in: [])) }
+                } else {
+                    reading.queue.asyncAfter(deadline: .now() + alone) {
+                        if !reading.isDone, !search.isCancelled { handOver(ink.text(in: [])) }
+                    }
+                }
+            }
+            search.readers.append(Task.detached(priority: .userInitiated) {
+                await warm.wait()
+                let boxes = Task.isCancelled ? [] : await boxes(in: capture.image)
+                reading.queue.async {
+                    reading.boxes = boxes
+                    finish()
+                }
+            })
+        }
+        return search
+    }
+
+    // MARK: - The system's models
+
+    /// Whether the system has its text models ready for this app, and who is waiting for them.
+    private final class Warm: @unchecked Sendable {
+        private let lock = NSLock()
+        private var state = State.cold
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+        private enum State { case cold, warming, ready }
+
+        var isReady: Bool { lock.withLock { state == .ready } }
+
+        /// Have the models prepared, if nobody has asked yet.
+        func start() {
+            let wasCold = lock.withLock { () -> Bool in
+                guard state == .cold else { return false }
+                state = .warming
+                return true
+            }
+            guard wasCold else { return }
+            Task.detached(priority: .utility) {
+                await readSample()
+                let waiting = self.lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                    self.state = .ready
+                    defer { self.waiting = [] }
+                    return self.waiting
+                }
+                for continuation in waiting { continuation.resume() }
+            }
+        }
+
+        /// Returns when the models are ready, without holding a thread meanwhile.
+        func wait() async {
+            start()
+            await withCheckedContinuation { continuation in
+                let isReady = lock.withLock { () -> Bool in
+                    if state != .ready { waiting.append(continuation) }
+                    return state == .ready
+                }
+                if isReady { continuation.resume() }
+            }
+        }
+    }
+
+    private static let warm = Warm()
+
+    /// Have the system's text models ready for this app. Call at app launch.
     ///
     /// The system prepares a model the first time an app asks for it (and again after a macOS
     /// update): five of them for all the writing it can read, a minute and a half in all, 12
-    /// seconds of it this app's CPU. Until one is ready nothing it reads is found. Done here, at
-    /// app launch and in the background, that is over before an overlay needs it. From then on
-    /// this takes half a second, and what it loads is let go within half a minute.
+    /// seconds of it this app's CPU. A request made meanwhile doesn't return, and holds its
+    /// thread: so this makes the one request that waits it out, a small image with a line in
+    /// each kind of writing, and `find` makes none until it is back. From then on it takes half
+    /// a second at launch, and what it loads is let go within half a minute.
     package static func prepare() {
-        Task.detached(priority: .utility) {
-            // A line in each kind of writing with a model of its own
-            let lines = ["Graticule 123", "قياس المسافة بين الحواف", "测量边缘之间的距离", "ものさしで測ります", "가장자리 사이의 거리",
-                         "วัดระยะระหว่างขอบ", "चालान महीने की पहली तारीख को", "Расстояние между краями", "Απόσταση μεταξύ των άκρων"]
-            let (width, pitch) = (640, 64)
-            guard let context = CGContext(data: nil, width: width, height: pitch * lines.count + 32, bitsPerComponent: 8, bytesPerRow: 0,
-                                          space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
-                  let font = CTFontCreateUIFontForLanguage(.system, 32, nil) else { return }
-            context.setFillColor(CGColor(gray: 1, alpha: 1))
-            context.fill(CGRect(x: 0, y: 0, width: context.width, height: context.height))
-            let attributes = [kCTFontAttributeName: font] as CFDictionary
-            for (index, text) in lines.enumerated() {
-                let line = CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, text as CFString, attributes)!)
-                context.textPosition = CGPoint(x: 24, y: context.height - 56 - index * pitch)
-                CTLineDraw(line, context)
-            }
-            guard let image = context.makeImage() else { return }
-            _ = await boxes(in: image, tile: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        warm.start()
+    }
+
+    /// Read one small image with a line in each kind of writing that has a model of its own.
+    private static func readSample() async {
+        let lines = ["Graticule 123", "قياس المسافة بين الحواف", "测量边缘之间的距离", "ものさしで測ります", "가장자리 사이의 거리",
+                     "วัดระยะระหว่างขอบ", "चालान महीने की पहली तारीख को", "Расстояние между краями", "Απόσταση μεταξύ των άκρων"]
+        let (width, pitch) = (640, 64)
+        guard let context = CGContext(data: nil, width: width, height: pitch * lines.count + 32, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+              let font = CTFontCreateUIFontForLanguage(.system, 32, nil) else { return }
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: context.width, height: context.height))
+        let attributes = [kCTFontAttributeName: font] as CFDictionary
+        for (index, text) in lines.enumerated() {
+            let line = CTLineCreateWithAttributedString(CFAttributedStringCreate(nil, text as CFString, attributes)!)
+            context.textPosition = CGPoint(x: 24, y: context.height - 56 - index * pitch)
+            CTLineDraw(line, context)
         }
+        guard let image = context.makeImage() else { return }
+        _ = await boxes(in: image, tile: CGRect(x: 0, y: 0, width: image.width, height: image.height))
     }
 }

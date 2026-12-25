@@ -7,15 +7,31 @@ struct Screenshot {
     let detector = EdgeDetector()
     let size: CGSize    // points
 
-    /// `text`: where the image's text is, in its pixels, as a text finder would hand it over.
-    /// `textCounts`: lines stop at it (the T key) instead of passing through.
-    init(_ image: CGImage, scale: Int, borders: Borders, text: [CGRect] = [], textCounts: Bool = false) {
+    /// `text`: where the image's text is, in its pixels, as a text finder would hand it over. The
+    /// image's ink is read with it, so lines pass through its small marks too, as in the app
+    /// once the overlay is up. Nil: nothing is known yet, as when the overlay opens.
+    /// `textCounts`: lines stop at text and marks (the T key) instead of passing through.
+    init(_ image: CGImage, scale: Int, borders: Borders, text: [CGRect]? = [], textCounts: Bool = false) {
         size = CGSize(width: image.width / scale, height: image.height / scale)
         detector.countsBorders = borders == .on
         detector.passesThroughText = !textCounts
         detector.applyCapture(cgImage: image, screenFrame: CGRect(origin: .zero, size: size))
-        detector.addText(text)
+        guard let text, let pixels = detector.pixels else { return }
+        // Reading an image's ink takes half a second in a debug build, and tests read the same
+        // few images over and over
+        let ink: Ink
+        if let known = Self.read.first(where: { $0.image === image }) {
+            ink = known.ink
+        } else {
+            ink = Ink(pixels)
+            if Self.read.count >= 16 { Self.read.removeFirst() }
+            Self.read.append((image, ink))
+        }
+        detector.setText(ink.text(in: text))
     }
+
+    /// The images read last, each with its ink.
+    private static var read: [(image: CGImage, ink: Ink)] = []
 
     /// A scene's image with the scene's own text boxes: never Vision's, which can change with the system.
     init(_ scene: Scene, _ image: CGImage, scale: Int, borders: Borders, textCounts: Bool = false) {
@@ -49,8 +65,8 @@ extension Reading {
 
 extension Scene {
     /// Whether `reading` is right for hovering at `probe`. It has to be exact, except along a line
-    /// that stops at text (text counts, or sits on a gradient): where it stops is up to the
-    /// letters, so that side only has to come out short of the box the text sits in.
+    /// that stops at text or an icon (text counts, or sits on no one ground): where it stops is up
+    /// to the letters, so that side only has to come out short of the box the text sits in.
     func accepts(_ reading: Reading?, at probe: Probe, _ mode: Borders, textCounts: Bool = false) -> Bool {
         guard let reading, let want = probe.expect[mode] else { return false }
         let stops = textCounts || probe.textStays

@@ -15,7 +15,7 @@ open class MeasureCoordinator: OverlayCoordinator {
     private var captured: [(screen: NSScreen, image: CGImage)] = []
     /// Looking for text in this session's captures. A later session's boxes must never reach
     /// this one's windows, so each search carries its session's number.
-    private var textSearch: Task<Void, Never>?
+    private var textSearch: TextFinder.Search?
     private var textSession = 0
 
     /// `countsBorders`: Count 1px Borders. A box measures with its own 1px border; off, without any.
@@ -58,18 +58,21 @@ open class MeasureCoordinator: OverlayCoordinator {
 
     // MARK: - Text
 
-    /// Look for the text on every screen, the cursor's first. Each tile's boxes go to its screen's
-    /// window as they are found, a few tenths of a second after launch.
+    /// Work out what lines pass through on every screen, the cursor's first: its text and its
+    /// icons. Each screen's window gets it a few tenths of a second after launch.
     private func findText() {
         let cursorScreen = (cursorWindow as? OverlayWindowProtocol)?.targetScreen
-        let screens = captured.filter { $0.screen === cursorScreen } + captured.filter { $0.screen !== cursorScreen }
+        let ordered = captured.filter { $0.screen === cursorScreen } + captured.filter { $0.screen !== cursorScreen }
+        let screens = ordered.compactMap { capture in
+            detectors[ObjectIdentifier(capture.screen)]?.pixels.map { (screen: capture.screen, image: capture.image, pixels: $0) }
+        }
         textSession += 1
         let session = textSession
-        textSearch = TextFinder.find(in: screens.map(\.image)) { [weak self] index, boxes in
+        textSearch = TextFinder.find(in: screens.map { ($0.image, $0.pixels) }) { [weak self] index, mask in
             guard let self, self.isSessionActive, self.textSession == session else { return }
             let screen = screens[index].screen
             let window = self.windows.first { ($0 as? MeasureWindow)?.targetScreen === screen }
-            (window as? MeasureWindow)?.addText(boxes)
+            (window as? MeasureWindow)?.setText(mask)
         }
     }
 

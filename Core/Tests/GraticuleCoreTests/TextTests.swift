@@ -1,27 +1,32 @@
 import XCTest
 import GraticuleCore
 
-/// Lines pass through text, unless it counts (the T key) or doesn't sit on one color.
-/// `SceneReadingsTests` reads the text scene with text passed through, on every kind of image;
-/// this is the rest: text that counts, what is kept of the text handed over, arrow keys, drags.
-/// The text's boxes are the scene's own, as a text finder would give them.
+/// Lines pass through text and icons, unless they count (the T key) or don't sit on one ground.
+/// `SceneReadingsTests` reads the text and marks scenes with them passed through, on every kind
+/// of image; this is the rest: ink that counts, what is ink and what isn't, arrow keys, drags.
+/// The text's boxes are the scenes' own, as a text finder would give them.
 final class TextTests: XCTestCase {
     private let scene = Scene.text
 
-    /// The text scene drawn in code, dithered, and captured from a screen.
-    private func images() throws -> [(source: String, image: CGImage, scale: Int)] {
+    /// A scene drawn in code, dithered, and captured from a screen. Drawn once: the dithered
+    /// image takes seconds in a debug build.
+    private func images(of scene: Scene = .text) throws -> [(source: String, image: CGImage, scale: Int)] {
+        if let drawn = Self.drawn[scene.name] { return drawn }
         var all: [(source: String, image: CGImage, scale: Int)] = [
             ("drawn at 2x", scene.image(scale: 2), 2),
             ("drawn at 1x", scene.image(scale: 1), 1),
             ("dithered", scene.image(scale: 2, dither: 1), 2),
         ]
         for tag in ["web-builtin", "appkit-builtin"] {
-            all.append((tag, try XCTUnwrap(Fixture.image(scene: scene.name, tag: tag), "no capture of the text scene: \(tag)"), 2))
+            all.append((tag, try XCTUnwrap(Fixture.image(scene: scene.name, tag: tag), "no capture of the \(scene.name) scene: \(tag)"), 2))
         }
+        Self.drawn[scene.name] = all
         return all
     }
 
-    private func label(_ text: String) -> CGRect {
+    private static var drawn: [String: [(source: String, image: CGImage, scale: Int)]] = [:]
+
+    private func label(_ text: String, in scene: Scene = .text) -> CGRect {
         scene.labels.first { $0.text == text }!.rect
     }
 
@@ -32,159 +37,236 @@ final class TextTests: XCTestCase {
         return total
     }
 
-    // MARK: - The scene's own numbers
-
-    /// The readings the scene expects are those of the same page with no text on it.
-    func testExpectedReadingsAreThoseOfThePageWithoutText() {
-        var bare = scene
-        bare.labels = []
-        for mode in Borders.allCases {
-            let shot = Screenshot(bare.image(scale: 2), scale: 2, borders: mode)
-            for probe in scene.probes {
-                XCTAssertEqual(shot.reading(at: probe.at), probe.expect[mode], "\(mode): \(probe.name)")
-            }
-        }
+    /// The fading rectangles that lie over `rect`, a rect in points.
+    private func areas(of shot: Screenshot, over rect: CGRect, scale: Int) -> [ColorMap.TextArea] {
+        let pixels = rect.applying(CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale)))
+        return shot.detector.textAreas.filter { $0.rect.intersects(pixels) }
     }
 
-    // MARK: - Text that counts
+    // MARK: - The scenes' own numbers
 
-    /// With text counting, a line stops at the first letter on its way: short of the box, never past it.
-    func testLinesStopAtTextThatCounts() throws {
-        for (source, image, scale) in try images() {
+    /// The readings the scenes expect are those of the same page with no text and no icons on it.
+    func testExpectedReadingsAreThoseOfThePageWithoutInk() {
+        for scene in [Scene.text, .marks] {
+            var bare = scene
+            bare.labels = []
+            bare.marks = []
             for mode in Borders.allCases {
-                let shot = Screenshot(scene, image, scale: scale, borders: mode, textCounts: true)
+                let shot = Screenshot(bare.image(scale: 2), scale: 2, borders: mode, text: nil)
                 for probe in scene.probes {
-                    let reading = shot.reading(at: probe.at)
-                    XCTAssert(scene.accepts(reading, at: probe, mode, textCounts: true),
-                              "\(source), \(mode): \(probe.name) read \(reading?.description ?? "nothing"), the box is \(probe.expect[mode]!)")
+                    XCTAssertEqual(shot.reading(at: probe.at), probe.expect[mode], "\(scene.name), \(mode): \(probe.name)")
                 }
             }
         }
     }
 
-    /// Text that counts reads as it did before there was any text to pass through: knowing where
-    /// the text is changes nothing about a hover or a drag.
-    func testTextThatCountsReadsAsBefore() throws {
-        for (source, image, scale) in try images() {
-            for mode in Borders.allCases {
-                let before = Screenshot(image, scale: scale, borders: mode)
-                let counting = Screenshot(scene, image, scale: scale, borders: mode, textCounts: true)
-                for probe in scene.probes {
-                    for offset in [CGFloat(-1.5), 0, 1.5] {
-                        let point = CGPoint(x: probe.at.x + offset, y: probe.at.y + offset)
-                        XCTAssertEqual(counting.reading(at: point), before.reading(at: point), "\(source), \(mode): \(probe.name)")
+    // MARK: - Ink that counts
+
+    /// With text counting, a line stops at the first letter or icon on its way: short of the box,
+    /// never past it.
+    func testLinesStopAtInkThatCounts() throws {
+        for scene in [Scene.text, .marks] {
+            for (source, image, scale) in try images(of: scene) {
+                for mode in Borders.allCases {
+                    let shot = Screenshot(scene, image, scale: scale, borders: mode, textCounts: true)
+                    for probe in scene.probes {
+                        let reading = shot.reading(at: probe.at)
+                        XCTAssert(scene.accepts(reading, at: probe, mode, textCounts: true),
+                                  "\(scene.name), \(source), \(mode): \(probe.name) read \(reading?.description ?? "nothing"), the box is \(probe.expect[mode]!)")
                     }
                 }
             }
         }
     }
 
-    // MARK: - What is kept of the text handed over
-
-    func testTextOnOneColorIsKeptWithThatColor() throws {
-        let alone = ["Billing", "Save changes", "Cancel", "Acme Inc.", "Paid", "$1,200.00", "Globex", "Due", "$860.00", "Shared inboxes, roles and an audit log."]
-        for (source, image, scale) in try images() {
-            let shot = Screenshot(scene, image, scale: scale, borders: .on)
-            let areas = shot.detector.textAreas
-            let margin = scale == 2 ? 3.0 : 2.0
-            for (label, pixels) in zip(scene.labels, scene.textAreas(scale: scale)) where label.text != "Upgrade to the team plan" {
-                // The label's box and its margin are covered, by one area or by several that share it
-                let box = pixels.insetBy(dx: -margin, dy: -margin)
-                let covered = area(areas.map { $0.rect.intersection(box) })
-                XCTAssertEqual(covered, box.width * box.height, "\(source): \(label.text)")
-                guard alone.contains(label.text) else { continue }
-                let area = try XCTUnwrap(areas.first { $0.rect == box }, "\(source): \(label.text) has an area of its own")
-                // What it sits on: the blue button, the dark card, or white. A capture holds its
-                // display's numbers for them, so only code-drawn images are checked to the level
-                guard source.hasPrefix("drawn") else { continue }
-                let want: SIMD3<UInt8> = label.text == "Save changes" ? [64, 122, 237] : label.text.hasPrefix("Shared") ? [43, 43, 43] : [255, 255, 255]
-                XCTAssertEqual(area.ground, want, "\(source): \(label.text)")
+    /// Ink that counts reads as it did before any of it was known: knowing where the ink is
+    /// changes nothing about a hover or a drag.
+    func testInkThatCountsReadsAsBefore() throws {
+        for scene in [Scene.text, .marks] {
+            for (source, image, scale) in try images(of: scene) {
+                for mode in Borders.allCases {
+                    let before = Screenshot(image, scale: scale, borders: mode, text: nil)
+                    let counting = Screenshot(scene, image, scale: scale, borders: mode, textCounts: true)
+                    for probe in scene.probes {
+                        for offset in [CGFloat(-1.5), 0, 1.5] {
+                            let point = CGPoint(x: probe.at.x + offset, y: probe.at.y + offset)
+                            XCTAssertEqual(counting.reading(at: point), before.reading(at: point), "\(scene.name), \(source), \(mode): \(probe.name)")
+                        }
+                    }
+                }
             }
         }
     }
 
-    func testTextOnAGradientStaysInTheWay() throws {
-        let banner = label("Upgrade to the team plan")
+    // MARK: - What is ink
+
+    /// A line of text on one color fades as one rectangle, tight around its letters, in the
+    /// color it sits on.
+    func testTextOnOneColorFadesInThatColor() throws {
         for (source, image, scale) in try images() {
             let shot = Screenshot(scene, image, scale: scale, borders: .on)
-            let pixels = banner.applying(CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale)))
-            XCTAssertFalse(shot.detector.textAreas.contains { $0.rect.intersects(pixels) }, "\(source): no area over the banner's label")
-            // From the banner's left padding the line stops at the label's first letter
-            let reading = try XCTUnwrap(shot.reading(at: CGPoint(x: 33, y: 256)))
-            XCTAssertEqual(reading.h, 80, source)
-            XCTAssert(reading.w >= 9 + 9 && reading.w < 9 + 24, "\(source): stops at the U, read \(reading)")
+            for label in scene.labels where label.text != "Upgrade to the team plan" {
+                let over = areas(of: shot, over: label.rect, scale: scale)
+                XCTAssertFalse(over.isEmpty, "\(source): \(label.text) fades")
+                let pixels = label.rect.applying(CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale)))
+                // Within the line box and a point around it, and most of its width. A paragraph's
+                // lines touch, so a rectangle may be cut by the one above or below
+                let covered = over.dropFirst().reduce(over[0].rect) { $0.union($1.rect) }
+                XCTAssert(pixels.insetBy(dx: -CGFloat(2 * scale), dy: -CGFloat(2 * scale)).contains(covered), "\(source): \(label.text): \(covered) lies in \(pixels)")
+                XCTAssert(covered.width > pixels.width - CGFloat(12 * scale), "\(source): \(label.text): \(covered) is as wide as \(pixels)")
+                // What it sits on: the blue button, the dark card, or white. A capture holds its
+                // display's numbers for them, so only code-drawn images are checked to the level
+                guard source.hasPrefix("drawn") else { continue }
+                let want: SIMD3<UInt8> = label.text == "Save changes" ? [64, 122, 237] : label.text.hasPrefix("Shared") ? [43, 43, 43] : [255, 255, 255]
+                for area in over { XCTAssertEqual(area.ground, want, "\(source): \(label.text)") }
+            }
         }
     }
 
-    /// A screen is read a tile at a time, and where tiles overlap a line comes twice, or in two pieces.
+    /// A gentle gradient is one ground: lines pass through the text on it. It has no one color
+    /// to fade a whole line into, so what fades is each letter into the color around it.
+    func testTextOnAGentleGradientPasses() throws {
+        let banner = label("Upgrade to the team plan")
+        for (source, image, scale) in try images() {
+            let shot = Screenshot(scene, image, scale: scale, borders: .on)
+            XCTAssertEqual(shot.reading(at: CGPoint(x: 33, y: 256)), Reading(320, 80), source)
+            for area in areas(of: shot, over: banner, scale: scale) {
+                XCTAssert(area.rect.width < banner.width * CGFloat(scale) / 2, "\(source): \(area.rect) is a letter or a few, not the line")
+            }
+        }
+    }
+
+    /// Stripes are no one ground: the text on them stays in the way, and doesn't fade.
+    func testTextOnNoOneGroundStaysInTheWay() throws {
+        let scene = Scene.marks
+        let stays = label("Stays", in: scene)
+        for (source, image, scale) in try images(of: scene) {
+            let shot = Screenshot(scene, image, scale: scale, borders: .on)
+            XCTAssert(areas(of: shot, over: stays, scale: scale).isEmpty, "\(source): nothing fades on the banner")
+            // Along a stripe from the banner's left end, the line stops at the label's first letter
+            let reading = try XCTUnwrap(shot.reading(at: CGPoint(x: 136, y: 245)))
+            XCTAssertEqual(reading.h, 2, source)
+            XCTAssert(reading.w >= 8 + 10 && reading.w < 8 + 30, "\(source): stops at the S, read \(reading)")
+        }
+    }
+
+    /// Icons and small text are ink without a finder saying so. Letters too large to be taken
+    /// for icons aren't: they wait for the finder's box.
+    func testSmallMarksNeedNoFinder() throws {
+        let scene = Scene.marks
+        for (source, image, scale) in try images(of: scene) where scale == 2 {
+            for mode in Borders.allCases {
+                let alone = Screenshot(image, scale: scale, borders: mode)
+                for probe in scene.probes where probe.name.contains("list") || probe.name.contains("toolbar") || probe.name.contains("cursor") {
+                    XCTAssertEqual(alone.reading(at: probe.at), probe.expect[mode], "\(source), \(mode): \(probe.name)")
+                }
+                let headline = try XCTUnwrap(alone.reading(at: CGPoint(x: 378, y: 130)))
+                XCTAssert(headline.w < 60, "\(source), \(mode): the line stops at the S, read \(headline)")
+                let found = Screenshot(scene, image, scale: scale, borders: mode)
+                XCTAssertEqual(found.reading(at: CGPoint(x: 378, y: 130)), mode == .on ? Reading(328, 76) : Reading(326, 74), "\(source), \(mode)")
+            }
+        }
+    }
+
+    /// Every icon fades, and so does the folder its label's box starts in the middle of. The
+    /// plain shapes, the grid and the badge don't: they are boxes.
+    func testIconsFadeAndBoxesDoNot() throws {
+        let scene = Scene.marks
+        let icons = [CGRect(x: 40, y: 41, width: 16, height: 13), CGRect(x: 41, y: 68, width: 13, height: 16), CGRect(x: 40, y: 96, width: 16, height: 16),
+                     CGRect(x: 384, y: 38, width: 16, height: 16), CGRect(x: 448, y: 38, width: 16, height: 16)]
+        let boxes = [CGRect(x: 512, y: 38, width: 16, height: 16), CGRect(x: 544, y: 42, width: 8, height: 8), CGRect(x: 24, y: 168, width: 81, height: 41)]
+        let badge = CGRect(x: 144, y: 178, width: 52, height: 20)
+        for (source, image, scale) in try images(of: scene) {
+            let shot = Screenshot(scene, image, scale: scale, borders: .on)
+            for icon in icons {
+                let over = areas(of: shot, over: icon, scale: scale).map { $0.rect.applying(CGAffineTransform(scaleX: 1 / CGFloat(scale), y: 1 / CGFloat(scale))) }
+                XCTAssert(over.contains { $0.insetBy(dx: -0.5, dy: -0.5).contains(icon) }, "\(source): the icon at \(icon) fades whole, in \(over)")
+            }
+            for box in boxes {
+                XCTAssert(areas(of: shot, over: box.insetBy(dx: 1, dy: 1), scale: scale).isEmpty, "\(source): the box at \(box) doesn't fade")
+            }
+            // The badge's label fades inside the badge: nothing reaches its edge
+            let over = areas(of: shot, over: badge, scale: scale)
+            XCTAssertFalse(over.isEmpty, "\(source): the badge's label fades")
+            for area in over {
+                let rect = area.rect.applying(CGAffineTransform(scaleX: 1 / CGFloat(scale), y: 1 / CGFloat(scale)))
+                XCTAssert(badge.insetBy(dx: 2, dy: 1).contains(rect), "\(source): \(rect) lies inside the badge")
+            }
+        }
+    }
+
+    /// A screen's text can come in pieces, and where they overlap a line comes twice, or cut short.
     func testTextHandedOverInPiecesAddsUp() {
+        let scene = Scene.marks
         let image = scene.image(scale: 2)
         let boxes = scene.textAreas(scale: 2)
         let whole = Screenshot(image, scale: 2, borders: .on, text: boxes)
 
-        let pieces = Screenshot(image, scale: 2, borders: .on)
-        pieces.detector.addText(Array(boxes[..<6]))
+        let pieces = Screenshot(image, scale: 2, borders: .on, text: nil)
+        pieces.detector.addText(Array(boxes[..<4]))
         XCTAssertFalse(pieces.detector.textAreas.isEmpty)
-        // The second tile repeats two lines of the first, and has one of them cut short
-        var second = Array(boxes[4...])
-        second[0].size.width -= 120
+        // The second piece repeats two lines of the first, and has one of them cut short
+        var second = Array(boxes[2...])
+        second[0].size.width -= 30
         pieces.detector.addText(second)
 
-        XCTAssertEqual(pieces.detector.textAreas.map(\.rect), whole.detector.textAreas.map(\.rect), "the same areas, none twice")
+        XCTAssertEqual(Set(pieces.detector.textAreas), Set(whole.detector.textAreas), "the same areas, none twice")
         for probe in scene.probes {
             XCTAssertEqual(pieces.reading(at: probe.at), whole.reading(at: probe.at), probe.name)
         }
     }
 
-    func testAreasNeverOverlap() {
-        let image = scene.image(scale: 2)
-        // Two finds of one line that differ by a few pixels, and a box across two lines
-        let line = label("payments get one reminder, then a second").applying(CGAffineTransform(scaleX: 2, y: 2))
-        let boxes = [line, line.offsetBy(dx: 7, dy: 2), line.insetBy(dx: 40, dy: -12)]
-        let shot = Screenshot(image, scale: 2, borders: .on, text: boxes)
-        let areas = shot.detector.textAreas.map(\.rect)
-        XCTAssertFalse(areas.isEmpty)
-        for (index, area) in areas.enumerated() {
-            for other in areas[(index + 1)...] { XCTAssertFalse(area.intersects(other), "\(area) and \(other)") }
+    func testAreasNeverOverlap() throws {
+        for scene in [Scene.text, .marks] {
+            for (source, image, scale) in try images(of: scene) {
+                // Two finds of one line that differ by a few pixels, and a box across two lines
+                let line = scene.labels[1].rect.applying(CGAffineTransform(scaleX: CGFloat(scale), y: CGFloat(scale)))
+                var boxes: [CGRect] = scene.textAreas(scale: scale)
+                boxes += [line, line.offsetBy(dx: 7, dy: 2), line.insetBy(dx: 40, dy: -12)]
+                let shot = Screenshot(image, scale: scale, borders: .on, text: boxes)
+                let areas = shot.detector.textAreas.map(\.rect)
+                XCTAssertFalse(areas.isEmpty)
+                for (index, area) in areas.enumerated() {
+                    for other in areas[(index + 1)...] { XCTAssertFalse(area.intersects(other), "\(scene.name), \(source): \(area) and \(other)") }
+                }
+            }
         }
     }
 
-    func testBoxesOffTheCaptureAreLeftOut() {
-        let image = scene.image(scale: 2)
-        let off = [CGRect(x: -500, y: 100, width: 80, height: 30), CGRect(x: 100, y: 5000, width: 80, height: 30),
-                   CGRect(x: -2, y: 100, width: 1, height: 30), CGRect(x: 100, y: 100, width: 0, height: 30),
-                   CGRect(x: CGFloat.nan, y: 0, width: 10, height: 10), .null, .infinite]
-        for box in off {
-            XCTAssert(Screenshot(image, scale: 2, borders: .on, text: [box]).detector.textAreas.isEmpty, "\(box)")
+    /// A box that is off the capture, or is no line of text at all (the whole capture, a card
+    /// and half of what is on it), changes nothing: a finder's box only says where to look for
+    /// letters, and only what ends within reach of it is taken for one.
+    func testABoxThatIsNoLineOfTextChangesNothing() {
+        for scene in [Scene.text, .marks] {
+            let image = scene.image(scale: 2)
+            let good = scene.textAreas(scale: 2)
+            let alone = Screenshot(image, scale: 2, borders: .on, text: good)
+            let off = [CGRect(x: -500, y: 100, width: 80, height: 30), CGRect(x: 100, y: 5000, width: 80, height: 30),
+                       CGRect(x: -2, y: 100, width: 1, height: 30), CGRect(x: 100, y: 100, width: 0, height: 30),
+                       CGRect(x: CGFloat.nan, y: 0, width: 10, height: 10), .null, .infinite]
+            let bad = [CGRect(x: 0, y: 0, width: image.width, height: image.height), CGRect(x: 10, y: 10, width: image.width - 20, height: image.height - 20),
+                       CGRect(x: 20, y: 100, width: 300, height: 120)]
+            var all: [CGRect] = off
+            all += bad
+            all += good
+            all += bad
+            let among = Screenshot(image, scale: 2, borders: .on, text: all)
+            XCTAssertEqual(Set(among.detector.textAreas), Set(alone.detector.textAreas), scene.name)
+            for probe in scene.probes {
+                XCTAssertEqual(among.reading(at: probe.at), alone.reading(at: probe.at), "\(scene.name): \(probe.name)")
+            }
         }
-        let shot = Screenshot(image, scale: 2, borders: .on, text: off)
-        XCTAssert(shot.detector.textAreas.isEmpty)
-        XCTAssertEqual(shot.reading(at: CGPoint(x: 31, y: 94)), Screenshot(image, scale: 2, borders: .on).reading(at: CGPoint(x: 31, y: 94)))
     }
 
-    /// A box that isn't kept (it is on more than one color, or covers everything) changes nothing
-    /// for the boxes it overlaps.
-    func testABoxThatFailsDoesNotTakeOthersWithIt() {
-        let image = scene.image(scale: 2)
-        let good = scene.textAreas(scale: 2)
-        let alone = Screenshot(image, scale: 2, borders: .on, text: good).detector.textAreas
-        // The whole capture, most of it, a box across the card's edge and half its paragraph, the infinite one
-        let bad = [CGRect(x: 0, y: 0, width: image.width, height: image.height), CGRect(x: 10, y: 10, width: image.width - 20, height: image.height - 20),
-                   CGRect(x: 20, y: 100, width: 300, height: 120), .infinite]
-        let among = Screenshot(image, scale: 2, borders: .on, text: bad + good + bad).detector.textAreas
-        XCTAssertEqual(among, alone)
-    }
-
-    /// A box that lies inside another is covered by it: the same areas as without it.
+    /// A box that lies inside another adds nothing, whichever comes first.
     func testABoxInsideAnotherAddsNothing() {
         let image = scene.image(scale: 2)
         let good = scene.textAreas(scale: 2)
-        let alone = Screenshot(image, scale: 2, borders: .on, text: good).detector.textAreas
+        let alone = Set(Screenshot(image, scale: 2, borders: .on, text: good).detector.textAreas)
         let inside: [CGRect] = good.map { $0.insetBy(dx: 12, dy: 8) }
         let after: [CGRect] = good + inside, before: [CGRect] = inside + good
-        XCTAssertEqual(Screenshot(image, scale: 2, borders: .on, text: after).detector.textAreas, alone)
-        let cut: [CGRect] = Screenshot(image, scale: 2, borders: .on, text: before).detector.textAreas.map(\.rect)
-        XCTAssertEqual(area(cut), area(alone.map(\.rect)), "the same pixels, cut up another way")
+        XCTAssertEqual(Set(Screenshot(image, scale: 2, borders: .on, text: after).detector.textAreas), alone)
+        XCTAssertEqual(Set(Screenshot(image, scale: 2, borders: .on, text: before).detector.textAreas), alone)
     }
 
     // MARK: - Drags
@@ -194,7 +276,7 @@ final class TextTests: XCTestCase {
         let lines = scene.labels[1...4].map(\.rect)
         let paragraph = lines.dropFirst().reduce(lines[0]) { $0.union($1) }
         for (source, image, scale) in try images() {
-            let before = Screenshot(image, scale: scale, borders: .on).snap(paragraph.insetBy(dx: -6, dy: -6))
+            let before = Screenshot(image, scale: scale, borders: .on, text: nil).snap(paragraph.insetBy(dx: -6, dy: -6))
             for counts in [false, true] {
                 let shot = Screenshot(scene, image, scale: scale, borders: .on, textCounts: counts)
                 let snapped = try XCTUnwrap(shot.snap(paragraph.insetBy(dx: -6, dy: -6)), source)
@@ -245,10 +327,16 @@ final class TextTests: XCTestCase {
                 return gap...(gap + 8)
             }
             check(shot.presses(.right, from: CGPoint(x: 375, y: 115)), ["text", "text", "text", "320", "end"], between: cells, "\(source), right")
-            // Up through the paragraph: its lines touch, so they are one block. The line stops
-            // in the last one, and one press takes it to the card's inside edge
-            let lastLine = 170 - Double(label("with the account manager in copy.").maxY)
-            check(shot.presses(.top, from: CGPoint(x: 180, y: 170)), ["text", "145", "end"], between: [lastLine...(lastLine + 20)], "\(source), up")
+            // Up through the paragraph, a line at a time, then the card's inside edge. A line the
+            // cursor's column passes in a gap between two words isn't a stop
+            let up = shot.presses(.top, from: CGPoint(x: 180, y: 170))
+            let nearest: Double = 170 - Double(label("with the account manager in copy.").maxY)
+            let farthest: Double = 170 - Double(label("Invoices are sent on the first of the month").minY)
+            let paragraph: ClosedRange<Double> = nearest...farthest
+            XCTAssertEqual(Array(up.suffix(2)), ["145", "end"], "\(source), up: \(up)")
+            let stops = up.dropLast(2).compactMap { Double($0) }
+            XCTAssert(stops.count >= 2 && stops.count <= 4 && stops == stops.sorted(), "\(source), up: a stop a line, \(up)")
+            XCTAssert(stops.allSatisfy(paragraph.contains), "\(source), up: every stop is in the paragraph, \(up)")
         }
     }
 
@@ -281,11 +369,11 @@ final class TextTests: XCTestCase {
 
     /// Text found after the overlay is up changes the reading under a still cursor, presses kept.
     func testTextFoundLaterChangesTheReadingInPlace() throws {
-        let detector = Screenshot(scene.image(scale: 2), scale: 2, borders: .off).detector
+        let detector = Screenshot(scene.image(scale: 2), scale: 2, borders: .off, text: nil).detector
         let before = try XCTUnwrap(detector.moved(to: CGPoint(x: 375, y: 115))?.right?.distance)
         XCTAssert(before < 20, "no text known yet: the line stops at the first cell, read \(before)")
         detector.addText(scene.textAreas(scale: 2))
         XCTAssertEqual(detector.reread()?.right?.distance, 320)
-        XCTAssertNil(Screenshot(scene.image(scale: 2), scale: 2, borders: .off).detector.reread(), "nothing to read again before the first move")
+        XCTAssertNil(Screenshot(scene.image(scale: 2), scale: 2, borders: .off, text: nil).detector.reread(), "nothing to read again before the first move")
     }
 }
